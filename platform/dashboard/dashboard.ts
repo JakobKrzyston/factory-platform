@@ -1,7 +1,7 @@
 /** Renders the cost and rework dashboard from the run log: cost per PR, time per stage, pass rate at each gate
- *  and rework rate, per factory and per week, where issues wait between runs (#86), and the benchmark's scores
+ *  and rework rate, per factory and per week, where issues wait between runs (#86), the distress lines agents wrote (#87), and the benchmark's scores
  *  (TL-16), as one self-contained HTML page.
- *  Exports readRuns, readScores, readWaits, weekOf, weeklyMetrics and renderDashboard. Postgres when DATABASE_URL is set, otherwise SQLite in .runlog/.
+ *  Exports readRuns, readScores, readWaits, readDistress, weekOf, weeklyMetrics and renderDashboard. Postgres when DATABASE_URL is set, otherwise SQLite in .runlog/.
  *
  *  tsx platform/dashboard/dashboard.ts [out.html]        default .runlog/dashboard.html */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -102,6 +102,27 @@ export async function readWaits(db: RunLog): Promise<Wait[]> {
     label: r.label as string,
     entered_at: new Date(r.entered_at as string | Date),
     seconds: Number(r.seconds),
+  }));
+}
+
+/** One distress line (#87) with the run that wrote it. */
+export type Distress = { started_at: Date; seq: number; factory: string; role: string; issue: number; benchmark: boolean; text: string };
+
+/** Reads every distress line with its run.
+ *  Args: db: the run log.
+ *  Returns: the lines, unordered; distressSection orders them. */
+export async function readDistress(db: RunLog): Promise<Distress[]> {
+  const rows = await db.query(
+    "SELECT r.started_at, d.seq, r.factory, r.role, r.issue, r.benchmark, d.text FROM distress d JOIN runs r ON r.id = d.run_id",
+  );
+  return rows.map((r) => ({
+    started_at: new Date(r.started_at as string | Date),
+    seq: Number(r.seq),
+    factory: r.factory as string,
+    role: r.role as string,
+    issue: Number(r.issue),
+    benchmark: Boolean(r.benchmark),
+    text: r.text as string,
   }));
 }
 
@@ -309,6 +330,34 @@ function waitsSection(waits: Wait[]): string {
 ${body}</section>`;
 }
 
+const DISTRESS_SHOWN = 50;
+
+/** What agents said got in the way: the newest lines of production runs, then the benchmark runs' lines in a
+ *  collapsed table. Ties sort in code, not SQL, so the page does not depend on the database's collation. */
+function distressSection(lines: Distress[]): string {
+  const newest = (rows: Distress[]) =>
+    [...rows].sort(
+      (a, b) =>
+        b.started_at.getTime() - a.started_at.getTime() ||
+        (a.factory < b.factory ? -1 : a.factory > b.factory ? 1 : 0) ||
+        a.issue - b.issue ||
+        a.seq - b.seq,
+    );
+  const table = (rows: Distress[]) =>
+    `<table class="reasons"><thead><tr><th>Date</th><th>Factory</th><th>Role</th><th>Issue</th><th>Line</th></tr></thead><tbody>${rows
+      .map(
+        (d) =>
+          `<tr><td>${d.started_at.toISOString().slice(0, 10)}</td><td>${escapeHtml(d.factory)}</td><td>${escapeHtml(d.role)}</td><td>#${d.issue}</td><td>${escapeHtml(d.text)}</td></tr>`,
+      )
+      .join("")}</tbody></table>`;
+  const production = newest(lines.filter((d) => !d.benchmark)).slice(0, DISTRESS_SHOWN);
+  const benchmark = newest(lines.filter((d) => d.benchmark));
+  return `<section><h2>Distress</h2>
+<p class="sub">Lines agents wrote starting <code>DISTRESS:</code> about their environment: the ${DISTRESS_SHOWN} newest from production runs.</p>
+${production.length ? table(production) : `<p class="empty">No distress lines from production runs.</p>`}
+${benchmark.length ? `<details><summary>Benchmark runs (${benchmark.length})</summary>${table(benchmark)}</details>` : ""}</section>`;
+}
+
 /** The benchmark's scores: per factory, a table with one row per factory version benchmarked, newest first, and
  *  each scorer's mean over that version's runs; then every score with its reason. */
 function scoresSection(scores: ScoreRow[]): string {
@@ -356,9 +405,10 @@ ${body}</section>`;
 
 /** Renders the dashboard as one HTML page with no external resources.
  *  Args: dashboard: from weeklyMetrics; generatedAt: when the run log was read; scores: from readScores, shown
- *  last; waits: from readWaits, shown between the production charts and the scores.
+ *  last; waits: from readWaits, shown between the production charts and the scores; distress: from
+ *  readDistress, shown after the waits.
  *  Returns: the page. */
-export function renderDashboard(dashboard: Dashboard, generatedAt: Date, scores: ScoreRow[], waits: Wait[]): string {
+export function renderDashboard(dashboard: Dashboard, generatedAt: Date, scores: ScoreRow[], waits: Wait[], distress: Distress[] = []): string {
   const { weeks, roles } = dashboard;
   // A role keeps its colour across every factory and chart.
   const slot = (role: string) => roles.indexOf(role) + 1;
@@ -427,6 +477,7 @@ h3 { font-size: 15px; margin: 16px 0 4px; } code { font: 12px ui-monospace, SFMo
 <p class="sub">Production runs from the run log, by the week they started (UTC). Generated ${generatedAt.toISOString().slice(0, 16).replace("T", " ")} UTC.</p>
 ${sections || `<p class="empty">No finished production runs in the run log yet.</p>`}
 ${waitsSection(waits)}
+${distressSection(distress)}
 ${scoresSection(scores)}
 </main></body></html>
 `;
@@ -440,7 +491,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   }
   const db = await openRunLog(process.env.DATABASE_URL, DEFAULT_SQLITE_PATH, true);
   try {
-    const html = renderDashboard(weeklyMetrics(await readRuns(db)), new Date(), await readScores(db), await readWaits(db));
+    const html = renderDashboard(weeklyMetrics(await readRuns(db)), new Date(), await readScores(db), await readWaits(db), await readDistress(db));
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, html);
     console.log(out);

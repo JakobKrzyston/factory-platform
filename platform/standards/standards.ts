@@ -18,6 +18,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync }
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
+import { stripDistress } from "../distress/distress";
 import { MAX_BLOCKS } from "../gates/stop-hook";
 
 export const RULES_PATH = "standards/rules.md";
@@ -335,7 +336,9 @@ if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
     const blocksSoFar = existsSync(log)
       ? readFileSync(log, "utf8").split("\n").filter((line) => line && !JSON.parse(line).passed).length
       : 0;
-    const { passed, block, message } = reviewVerdict(input.last_assistant_message, rules(), blocksSoFar);
+    // Distress lines are for the run log, not the review, so they count for no citation check (#87).
+    const last = input.last_assistant_message === undefined ? undefined : stripDistress(input.last_assistant_message);
+    const { passed, block, message } = reviewVerdict(last, rules(), blocksSoFar);
     appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), passed, checks: [{ name: "citations", ok: passed }] })}\n`);
     // Exit code 2 is Claude Code's "block": the stop is refused and stderr is given to the agent.
     if (message) process.stderr.write(`${message}\n`);

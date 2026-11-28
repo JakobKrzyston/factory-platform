@@ -117,8 +117,9 @@ test("the hook lets a valid spec through, code or docs", () => {
   assert.equal(docs.status, 0, docs.stderr);
 });
 
-test("the hook lets a QUESTION: through", () => {
+test("the hook lets a QUESTION: through, also after a DISTRESS: line (#87)", () => {
   assert.equal(hook("QUESTION: which one?").run.status, 0);
+  assert.equal(hook("DISTRESS: git was refused.\n\nQUESTION: which one?").run.status, 0);
 });
 
 test("the hook gives up after MAX_BLOCKS", () => {

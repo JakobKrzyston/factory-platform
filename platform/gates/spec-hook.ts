@@ -6,6 +6,7 @@
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+import { stripDistress } from "../distress/distress";
 import { MAX_BLOCKS } from "./stop-hook";
 import { verificationProblems } from "./verification";
 
@@ -39,12 +40,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     process.exit(2);
   }
   const input: { last_assistant_message?: string } = JSON.parse(readFileSync(0, "utf8") || "{}");
+  // The spec as it would be published: without DISTRESS: lines (#87), which can neither pass nor fail it.
+  const last = input.last_assistant_message === undefined ? undefined : stripDistress(input.last_assistant_message);
   // A question opens no pull request and publishes no spec, so there is nothing to check.
-  if (input.last_assistant_message?.startsWith("QUESTION:")) process.exit(0);
+  if (last?.startsWith("QUESTION:")) process.exit(0);
   const blocksSoFar = existsSync(log)
     ? readFileSync(log, "utf8").split("\n").filter((line) => line && !JSON.parse(line).passed).length
     : 0;
-  const { passed, block, message } = specVerdict(input.last_assistant_message, blocksSoFar);
+  const { passed, block, message } = specVerdict(last, blocksSoFar);
   appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), passed, checks: [{ name: "verification", ok: passed }] })}\n`);
   // Exit code 2 is Claude Code's "block": the stop is refused and stderr is given to the agent.
   if (message) process.stderr.write(`${message}\n`);

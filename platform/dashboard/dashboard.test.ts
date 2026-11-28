@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { type RunLog, openRunLog } from "../runlog/runlog";
 import { recordDwell } from "../queue/dwell";
-import { type ScoreRow, readRuns, readWaits, renderDashboard, weekOf, weeklyMetrics } from "./dashboard";
+import { type ScoreRow, readDistress, readRuns, readWaits, renderDashboard, weekOf, weeklyMetrics } from "./dashboard";
 
 type Row = {
   id: string;
@@ -222,6 +222,44 @@ test("where issues wait: per week and label, the median hours of the ended stret
   assert.match(html, /<tr><td>2026-11-09<\/td><td>5\.00 h \(3\)<\/td><td>4\.00 h \(1\)<\/td><\/tr>/);
   assert.match(html, /<tr><td>2026-11-16<\/td><td>–<\/td><td>1\.50 h \(1\)<\/td><\/tr>/);
   assert.doesNotMatch(html, /&lt;x&gt;|<x>/);
+});
+
+test("distress: the 50 newest production lines in one table, benchmark lines in a collapsed one, all escaped", async () => {
+  const rows: Row[] = [
+    { id: "p", started_at: "2026-11-10T00:00:00Z" },
+    { id: "q", started_at: "2026-11-11T00:00:00Z", role: "review" },
+    { id: "b", started_at: "2026-11-12T00:00:00Z", benchmark: true },
+  ];
+  const db = await logWith(rows);
+  const line = (run: string, seq: number, text: string) => db.query("INSERT INTO distress (run_id, seq, text) VALUES (?, ?, ?)", [run, seq, text]);
+  await line("p", 1, "oldest <script>");
+  await line("q", 1, "newer, first");
+  await line("q", 2, "newer, second");
+  await line("b", 1, "from the benchmark");
+  for (let i = 2; i <= 50; i++) await line("p", i, `filler ${i}`);
+  const distress = await readDistress(db);
+  await db.close();
+  assert.equal(distress.length, 53);
+
+  const html = renderDashboard(weeklyMetrics([]), new Date(), [], [], distress);
+  assert.match(html, /<h2>Distress<\/h2>/);
+  const [production, benchmark] = html.split("<details>");
+  const section = production.slice(production.indexOf("<h2>Distress</h2>"));
+  // 52 production lines, 50 shown: the newest run's two lines first, then the older run's by seq, whose last two (49 and 50) are cut.
+  assert.equal(section.match(/<tr><td>2026/g)?.length, 50);
+  assert.match(section, /<td>2026-11-11<\/td><td>code<\/td><td>review<\/td><td>#1<\/td><td>newer, first<\/td><\/tr><tr><td>2026-11-11<\/td>[\s\S]*newer, second/);
+  assert.doesNotMatch(section, /from the benchmark|filler 49|filler 50|<script>/);
+  assert.match(benchmark, /<summary>Benchmark runs \(1\)<\/summary>[\s\S]*from the benchmark/);
+  assert.doesNotMatch(benchmark, /newer, first/);
+  assert.match(section, /oldest &lt;script&gt;/);
+});
+
+test("distress renders an empty state with no lines, and sits after the waits and before the scores", () => {
+  const html = renderDashboard(weeklyMetrics([]), new Date(), [], []);
+  assert.match(html, /<h2>Distress<\/h2>\n<p class="sub">[^\n]*<\/p>\n<p class="empty">No distress lines from production runs\.<\/p>/);
+  assert.doesNotMatch(html, /<details>/);
+  const order = ["<h2>Where issues wait</h2>", "<h2>Distress</h2>"].map((h) => html.indexOf(h));
+  assert.ok(order[0] >= 0 && order[0] < order[1]);
 });
 
 test("where issues wait renders with no stretches, after the production charts and before the scores", () => {

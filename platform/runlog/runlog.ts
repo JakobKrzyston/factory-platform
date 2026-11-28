@@ -1,5 +1,5 @@
 /** Writes the run log: a row when a run starts, its outcome and measurements when it ends, and rework when its
- *  PR merges. Exports openRunLog, startRun, finishRun, measure and recordRework; run as a CLI by run-issue.sh
+ *  PR merges, plus the run's distress lines (#87) when it ends. Exports openRunLog, startRun, finishRun, measure and recordRework; run as a CLI by run-issue.sh
  *  and the factory workflow. Postgres when DATABASE_URL is set, otherwise SQLite in .runlog/.
  *
  *  tsx platform/runlog/runlog.ts start <id> <factory> <role> <factory_sha> <model> <owner/repo> <issue> [benchmark]
@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 
 import postgres from "postgres";
 
+import { distressLines } from "../distress/distress";
 import { gh } from "../queue/queue";
 import { DEFAULT_SQLITE_PATH, migratePostgres, migrateSqlite } from "./migrate";
 
@@ -152,10 +153,21 @@ export function measure(transcript: string): Measurements {
 export async function finishRun(db: RunLog, id: string, status: string, runDir?: string): Promise<boolean> {
   const [row] = await db.query("SELECT status, started_at FROM runs WHERE id = ?", [id]);
   if (!row) throw new Error(`no run log row with id ${id}`);
+  const file = (name: string) => (runDir && existsSync(join(runDir, name)) ? readFileSync(join(runDir, name), "utf8") : "");
+  // Before the status check, so a fallback that finds the row already ended still records what the transcript
+  // holds. seq is 1-based, and the insert is a no-op for a row that exists, so repeating it adds nothing. A line
+  // the database refuses (Postgres refuses a NUL) is reported, never allowed to stop the run's row from ending.
+  const transcript = file("transcript.jsonl");
+  try {
+    for (const [i, text] of distressLines(transcript).entries()) {
+      await db.query("INSERT INTO distress (run_id, seq, text) VALUES (?, ?, ?) ON CONFLICT (run_id, seq) DO NOTHING", [id, i + 1, text]);
+    }
+  } catch (error) {
+    console.error(`run log: could not record the distress lines of ${id}: ${(error as Error).message}`);
+  }
   if (row.status !== "running") return false;
 
-  const file = (name: string) => (runDir && existsSync(join(runDir, name)) ? readFileSync(join(runDir, name), "utf8") : "");
-  const m = measure(file("transcript.jsonl"));
+  const m = measure(transcript);
   const run: { checks_passed?: boolean; pr?: string; head_sha?: string; review_findings?: number } = JSON.parse(
     file("run.json") || "{}",
   );

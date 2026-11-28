@@ -2,7 +2,7 @@
  *  to GitHub and mark its rows benchmark. Run: pnpm test */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -134,6 +134,9 @@ else
   echo replayed > replayed.txt
   result="A description."
 fi
+# A distress line in a message and one in the final result, as an agent writes them (#87).
+jq -cn '{type: "assistant", message: {id: "m1", content: [{type: "text", text: "DISTRESS: gh is not installed here."}]}}'
+result+=$'\\nDISTRESS: the replayed tool was refused.'
 jq -cn --arg result "$result" '{type: "result", subtype: "success", is_error: false, result: $result,
   num_turns: 1, duration_ms: 1000, total_cost_usd: 0.01,
   modelUsage: {fake: {inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0}}}'
@@ -159,7 +162,8 @@ test(
     const demo = {
       "agents/build/agent.md": agent("pull-request", "Bash, Edit, Read, Write"),
       "agents/check/agent.md": agent("review", "Bash, Read"),
-      "agents/plan/agent.md": agent("spec", "Bash, Read"),
+      "agents/plan/agent.md": agent("spec", "Read"),
+      "agents/triage/agent.md": agent("note", "Read"),
       "agents/check/skills/cite/SKILL.md": "---\nname: cite\n---\nCite the check skill.\n\n---\n\nAfter a rule.\n",
       "agents/check/skills/plain/SKILL.md": "A skill without front matter.\n",
       "skills/pr-description/SKILL.md": "Describe the build skill.\n",
@@ -232,8 +236,48 @@ test(
     assert.doesNotMatch(checkArgs, /name: cite|Describe the build skill/);
     assert.match(readFileSync(join(dirname(check.stdout.trim()), "settings.json"), "utf8"), /standards\.ts review-hook/);
 
-    // A spec agent, in either factory and in replay, runs under the spec hook, and its spec is checked after the run (#88).
+    // Every contract's system prompt ends with the platform's distress paragraph, and no text a run publishes or
+    // prints keeps a distress line (#87).
     const good = "## Tests\nT\n\n## Verification\n```sh\npnpm test\n```\n";
+    const plan = replay("plan", patch, {}, good);
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.stdout, /^<!-- factory:spec -->/);
+    const triage = replay("triage", patch);
+    assert.equal(triage.status, 0, triage.stderr);
+    const prompt = readFileSync(join(root, "platform/distress/prompt.md"), "utf8").trimEnd();
+    // The system prompt is the argument after --append-system-prompt, so its last line is the one before the next flag.
+    const runsDir = join(root, ".runlog/runs");
+    const dirs = readdirSync(runsDir).map((d) => join(runsDir, d));
+    assert.equal(dirs.length, 4);
+    for (const dir of dirs) {
+      const args = `${readFileSync(join(dir, "args.txt"), "utf8").trimEnd()}\n--`;
+      assert.ok(args.includes(`\n${prompt}\n--`), `${dir}: the system prompt does not end with the distress paragraph`);
+    }
+    for (const out of [build.stdout, check.stdout, plan.stdout, triage.stdout, readFileSync(check.stdout.trim(), "utf8")]) {
+      assert.doesNotMatch(out, /DISTRESS/);
+    }
+
+    const db = await openRunLog("", join(root, ".runlog/runlog.db"));
+    const rows = await db.query("SELECT role, status, benchmark, checks_passed, cost_usd FROM runs ORDER BY started_at");
+    assert.deepEqual(
+      rows.map((r) => ({ ...r })),
+      [
+        { role: "build", status: "done", benchmark: 1, checks_passed: 1, cost_usd: 0.01 },
+        { role: "check", status: "done", benchmark: 1, checks_passed: null, cost_usd: 0.01 },
+        { role: "plan", status: "done", benchmark: 1, checks_passed: null, cost_usd: 0.01 },
+        { role: "triage", status: "done", benchmark: 1, checks_passed: null, cost_usd: 0.01 },
+      ],
+    );
+    // Each run's transcript held the message's line once (the final result is a result line, not a message).
+    const distress = await db.query("SELECT r.role, d.seq, d.text FROM distress d JOIN runs r ON r.id = d.run_id ORDER BY r.started_at, d.seq");
+    assert.deepEqual(
+      distress.map((d) => ({ ...d })),
+      ["build", "check", "plan", "triage"].map((role) => ({ role, seq: 1, text: "gh is not installed here." })),
+    );
+    assert.deepEqual(await readRuns(db), []);
+    await db.close();
+
+    // A spec agent, in either factory and in replay, runs under the spec hook, and its spec is checked after the run (#88).
     for (const factory of ["demo", "docs"]) {
       const agentName = factory === "demo" ? "plan" : "spec";
       const ok = replay(agentName, "", { FACTORY: factory }, good);
@@ -259,19 +303,10 @@ test(
     assert.doesNotMatch(log, /^gh /m);
     assert.doesNotMatch(log, /^git .*\bpush\b/m);
 
-    const db = await openRunLog("", join(root, ".runlog/runlog.db"));
-    const rows = await db.query("SELECT role, status, benchmark, checks_passed, cost_usd FROM runs WHERE role IN ('build', 'check') ORDER BY started_at");
-    assert.deepEqual(
-      rows.map((r) => ({ ...r })),
-      [
-        { role: "build", status: "done", benchmark: 1, checks_passed: 1, cost_usd: 0.01 },
-        { role: "check", status: "done", benchmark: 1, checks_passed: null, cost_usd: 0.01 },
-      ],
-    );
-    const specRows = await db.query("SELECT benchmark FROM runs WHERE role IN ('plan', 'spec')");
-    assert.equal(specRows.length, 6);
+    const specDb = await openRunLog("", join(root, ".runlog/runlog.db"));
+    const specRows = await specDb.query("SELECT benchmark FROM runs WHERE role IN ('plan', 'spec')");
+    assert.equal(specRows.length, 7);
     assert.ok(specRows.every((r) => r.benchmark === 1));
-    assert.deepEqual(await readRuns(db), []);
-    await db.close();
+    await specDb.close();
   },
 );

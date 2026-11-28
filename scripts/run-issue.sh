@@ -143,6 +143,10 @@ elif [[ $CONTRACT == review ]]; then
 
 $(cat "$ROOT/standards/rules.md")"
 fi
+# Last, for every contract: the platform's own text, so no agent definition can leave it out (#87).
+SYSTEM+="
+
+$(cat "$ROOT/platform/distress/prompt.md")"
 # The parser requires Read.
 ALLOWED_TOOLS=("Read(./**)")
 if jq -e '.tools | index("Edit")' <<<"$AGENT" >/dev/null; then ALLOWED_TOOLS+=("Edit(./**)"); fi
@@ -380,7 +384,12 @@ jq \
         permission_denials: $result.permission_denials}' \
   "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
 
-SUMMARY=$(jq -r '.result // ""' <<<"$RESULT")
+# The agent's final message, without its DISTRESS: lines (#87): those are for the run log, and what is published
+# (a PR description, a spec, a triage note, a review) and the QUESTION: check below all read this stripped text.
+SUMMARY=$(jq -r '.result // ""' <<<"$RESULT" | (cd "$ROOT" && node_modules/.bin/tsx platform/distress/distress.ts strip)) || {
+  echo "run $RUN_ID: could not strip the DISTRESS: lines from the final message, so nothing is published; see $RUN_DIR" >&2
+  exit 1
+}
 # A reviewer never sees comments, so nobody could answer it a question; whatever
 # it says is its review.
 if [[ $CONTRACT != review && $STATUS -eq 0 && $SUMMARY == QUESTION:* ]]; then
@@ -470,7 +479,7 @@ if [[ -n $REPLAY ]]; then
 fi
 
 # Built before the push, so a failure here cannot leave a branch without a PR.
-PR_BODY="$(jq -r '.result // "The agent left no summary."' <<<"$RESULT")
+PR_BODY="${SUMMARY:-The agent left no summary.}
 
 ---
 
