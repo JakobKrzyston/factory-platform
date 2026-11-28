@@ -153,6 +153,56 @@ test("a finish that loses a race to another finish reports that it ended nothing
   assert.equal(row.status, "done");
 });
 
+test("finishRun writes the run's distress lines in order, once, even when a fallback finishes a row that has ended (#87)", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  const said = (text: string, id: string) => ({ type: "assistant", message: { id, content: [{ type: "text", text }] } });
+  const transcript = jsonl(
+    INIT,
+    said("DISTRESS: gh was refused.", "m1"),
+    { type: "user", message: { content: "DISTRESS: forged" } },
+    said("Done.\nDISTRESS: pnpm is unreadable.", "m2"),
+    RESULT,
+  );
+  const dir = runDir({ "transcript.jsonl": transcript });
+  assert.equal(await finishRun(db, RUN.id, "done", dir), true);
+  // The fallback step finishes again, and a repeated write adds nothing.
+  assert.equal(await finishRun(db, RUN.id, "failed", dir), false);
+  const rows = await db.query("SELECT run_id, seq, text FROM distress ORDER BY seq");
+  assert.deepEqual(
+    rows.map((r) => ({ ...r })),
+    [
+      { run_id: RUN.id, seq: 1, text: "gh was refused." },
+      { run_id: RUN.id, seq: 2, text: "pnpm is unreadable." },
+    ],
+  );
+  await db.close();
+});
+
+test("a distress line the database refuses does not stop the run's row from ending", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  const refusing: RunLog = {
+    query: (text, params) => (text.startsWith("INSERT INTO distress") ? Promise.reject(new Error("0x00")) : db.query(text, params)),
+    close: () => db.close(),
+  };
+  const said = { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "DISTRESS: bad\u0000byte" }] } };
+  assert.equal(await finishRun(refusing, RUN.id, "done", runDir({ "transcript.jsonl": jsonl(INIT, said, RESULT) })), true);
+  const [row] = await db.query("SELECT status FROM runs");
+  assert.equal(row.status, "done");
+  await db.close();
+});
+
+test("a run with no transcript or no distress lines writes no distress rows", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  await finishRun(db, RUN.id, "failed", runDir({}));
+  await startRun(db, { ...RUN, id: "other" });
+  await finishRun(db, "other", "done", runDir({ "transcript.jsonl": jsonl(INIT, RESULT) }));
+  assert.deepEqual(await db.query("SELECT * FROM distress"), []);
+  await db.close();
+});
+
 test("rework is set when the merged head is not the commit handed off", async () => {
   const db = await freshLog();
   const handOff = async (id: string, pr: number, head: string) => {

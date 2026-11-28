@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+import { stripDistress } from "../distress/distress";
 import { type CheckResult, baseChecks, runChecks } from "./checks";
 import { descriptionProblems } from "./pr-description";
 
@@ -68,7 +69,8 @@ if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   // Claude Code passes the hook its input on stdin. A run that stops to ask a question opens no pull request
   // (run-issue.sh exits 3), so the checks have nothing to protect and would only keep the agent from asking.
   const input: { last_assistant_message?: string } = JSON.parse(readFileSync(0, "utf8") || "{}");
-  const last = input.last_assistant_message ?? "";
+  // Distress lines are for the run log, not the description, so they count for neither check (#87).
+  const last = stripDistress(input.last_assistant_message ?? "");
   if (last.startsWith("QUESTION:")) process.exit(0);
   const results = runChecks(checkout, baseChecks(package_json), deny_read);
   // A missing message fails the description check, so the hook fails closed.

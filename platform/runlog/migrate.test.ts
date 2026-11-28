@@ -30,11 +30,22 @@ const INSERT_START = `INSERT INTO runs (id, factory, role, factory_sha, model, r
 
 test("applies each migration once", () => {
   const path = join(mkdtempSync(join(tmpdir(), "runlog-")), "nested", "runlog.db");
-  assert.deepEqual(migrateSqlite(path), ["001_runs", "002_scores", "003_transitions"]);
+  assert.deepEqual(migrateSqlite(path), ["001_runs", "002_scores", "003_transitions", "004_distress"]);
   assert.deepEqual(migrateSqlite(path), []);
 });
 
-test("applies 003 to a run log that already has 001 and 002", () => {
+test("004 stores a run's distress lines, one per seq, never empty", () => {
+  const db = freshDb();
+  db.prepare(INSERT_START).run(START);
+  const add = db.prepare("INSERT INTO distress (run_id, seq, text) VALUES (?, ?, ?)");
+  add.run(START.id, 1, "gh was refused");
+  assert.throws(() => add.run(START.id, 1, "again"), /UNIQUE constraint failed/);
+  assert.throws(() => add.run(START.id, 2, ""), /CHECK constraint failed/);
+  db.exec("PRAGMA foreign_keys = ON");
+  assert.throws(() => add.run("no such run", 1, "x"), /FOREIGN KEY constraint failed/);
+});
+
+test("applies 003 and 004 to a run log that already has 001 and 002", () => {
   const path = join(mkdtempSync(join(tmpdir(), "runlog-")), "runlog.db");
   const before = new DatabaseSync(path);
   before.exec("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)");
@@ -44,7 +55,7 @@ test("applies 003 to a run log that already has 001 and 002", () => {
   }
   before.close();
 
-  assert.deepEqual(migrateSqlite(path), ["003_transitions"]);
+  assert.deepEqual(migrateSqlite(path), ["003_transitions", "004_distress"]);
   const db = new DatabaseSync(path);
   db.prepare("INSERT INTO transitions (repo, issue, label, entered_at) VALUES ('o/r', 1, 'factory:ready', ?)").run(START.started_at);
   assert.throws(() => db.prepare("UPDATE transitions SET seconds = -1").run(), /CHECK constraint failed/);
