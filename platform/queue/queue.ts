@@ -10,6 +10,7 @@
  *  pnpm queue set <owner/repo> <issue> <label> [comment.md]
  *  pnpm queue done <owner/repo> <issue>                  moves a closed issue to done if the factory's PR merged
  *  pnpm queue dwell <owner/repo> <issue|--all>           records how long the issue waited in each state (dwell.ts)
+ *  pnpm queue status <owner/repo> [--markdown]           lists the open work waiting on a person (read-only)
  *
  *  Needs `gh` signed in: as a repo admin for setup, as the factory App otherwise. */
 import { execFileSync } from "node:child_process";
@@ -20,6 +21,7 @@ import { pathToFileURL } from "node:url";
 
 import { END, type Factory, readFactories, route, type Trigger } from "../factory/factory";
 import { dwell } from "./dwell";
+import { statusCommand } from "./status";
 
 /** The states every factory shares. The labels that start agents are each factory's triggers. */
 export const STATES = {
@@ -202,8 +204,14 @@ function setup(repo: string): void {
   console.log("\nNow set its secrets: gh secret set ANTHROPIC_API_KEY --env factory; gh secret set FACTORY_APP_PRIVATE_KEY --env factory < key.pem; gh variable set FACTORY_APP_ID --env factory");
 }
 
-async function main(args: string[]): Promise<void> {
+async function main(argv: string[]): Promise<void> {
+  const markdown = argv.includes("--markdown");
+  const args = argv.filter((arg) => arg !== "--markdown");
   const [command, repo, issue] = args;
+  if (command === "status" && repo) {
+    statusCommand(repo, markdown);
+    return;
+  }
   if (command === "setup" && repo) {
     setup(repo);
     return;
@@ -258,7 +266,7 @@ async function main(args: string[]): Promise<void> {
     return;
   }
   console.error(
-    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all>",
+    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown]",
   );
   process.exit(2);
 }
