@@ -2,7 +2,7 @@
  *  to GitHub and mark its rows benchmark. Run: pnpm test */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -126,6 +126,9 @@ cat > /dev/null
 git log --all --format=%H > "$run_dir/history.txt"
 if [[ $(jq -r .contract "$run_dir/run.json") == review ]]; then
   result=$'## Findings\\n\\nNone.'
+elif [[ $(jq -r .contract "$run_dir/run.json") == spec ]]; then
+  echo '{"passed": true, "checks": [], "description_problems": []}' >> "$run_dir/gates.jsonl"
+  result=$FAKE_SPEC
 else
   echo '{"passed": true, "checks": [], "description_problems": []}' >> "$run_dir/gates.jsonl"
   echo replayed > replayed.txt
@@ -156,6 +159,7 @@ test(
     const demo = {
       "agents/build/agent.md": agent("pull-request", "Bash, Edit, Read, Write"),
       "agents/check/agent.md": agent("review", "Bash, Read"),
+      "agents/plan/agent.md": agent("spec", "Bash, Read"),
       "agents/check/skills/cite/SKILL.md": "---\nname: cite\n---\nCite the check skill.\n\n---\n\nAfter a rule.\n",
       "agents/check/skills/plain/SKILL.md": "A skill without front matter.\n",
       "skills/pr-description/SKILL.md": "Describe the build skill.\n",
@@ -194,12 +198,12 @@ test(
     write("git", `#!/usr/bin/env bash\necho "git $*" >> "${calls}"\nexec "${sh(work, "which", "git")}" "$@"\n`);
     write("claude", FAKE_CLAUDE);
 
-    const replay = (agent: string, patch: string) => {
+    const replay = (agent: string, patch: string, extra: Record<string, string> = {}) => {
       const file = join(work, `${agent}.json`);
       const spec = { user: { login: "factory" }, body: "<!-- factory:spec -->\n\nWrite replayed.txt." };
       writeFileSync(file, JSON.stringify({ source: target, base: "main", base_sha: baseSha, title: "T", body: "B", comments: [spec], patch }));
       return spawnSync("bash", [join(root, "scripts/run-issue.sh"), agent, "https://github.com/o/r/issues/7"], {
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, ANTHROPIC_API_KEY: "test", DATABASE_URL: "", REPLAY: file, FACTORY: "demo" },
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, ANTHROPIC_API_KEY: "test", DATABASE_URL: "", REPLAY: file, FACTORY: "demo", ...extra },
         encoding: "utf8",
       });
     };
@@ -227,12 +231,30 @@ test(
     assert.doesNotMatch(checkArgs, /name: cite|Describe the build skill/);
     assert.match(readFileSync(join(dirname(check.stdout.trim()), "settings.json"), "utf8"), /standards\.ts review-hook/);
 
+    // A spec agent, in either factory and in replay, runs under the spec hook, and its spec is checked after the run (#88).
+    const good = "## Tests\nT\n\n## Verification\n```sh\npnpm test\n```\n";
+    for (const factory of ["demo", "docs"]) {
+      const agentName = factory === "demo" ? "plan" : "spec";
+      const ok = replay(agentName, "", { FACTORY: factory, FAKE_SPEC: good });
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.match(ok.stdout, /^<!-- factory:spec -->\n\n## Tests/);
+      const runs = join(root, ".runlog/runs");
+      const settings = readdirSync(runs).map((d) => join(runs, d, "settings.json")).filter((f) => existsSync(f));
+      assert.ok(settings.some((f) => /spec-hook\.ts/.test(readFileSync(f, "utf8"))));
+      const bad = replay(agentName, "", { FACTORY: factory, FAKE_SPEC: "## Tests\nT\n" });
+      assert.equal(bad.status, 1);
+      assert.equal(bad.stdout, "");
+      assert.match(bad.stderr, /no `## Verification` section/);
+      const none = replay(agentName, "", { FACTORY: factory, FAKE_SPEC: "## Verification\nNone: prose only\n" });
+      assert.equal(none.status, 0, none.stderr);
+    }
+
     const log = readFileSync(calls, "utf8");
     assert.doesNotMatch(log, /^gh /m);
     assert.doesNotMatch(log, /^git .*\bpush\b/m);
 
     const db = await openRunLog("", join(root, ".runlog/runlog.db"));
-    const rows = await db.query("SELECT role, status, benchmark, checks_passed, cost_usd FROM runs ORDER BY started_at");
+    const rows = await db.query("SELECT role, status, benchmark, checks_passed, cost_usd FROM runs WHERE role IN ('build', 'check') ORDER BY started_at");
     assert.deepEqual(
       rows.map((r) => ({ ...r })),
       [

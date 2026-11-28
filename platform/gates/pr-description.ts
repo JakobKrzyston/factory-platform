@@ -26,7 +26,7 @@ function hasBareTrailer(body: string): boolean {
 /** Returns the text under each `## ` heading, keyed by the lower-cased heading. HTML comments and the template's
  *  closing `Implements TL-n` line are left out, so neither the template's hints nor its trailer counts as an answer.
  *  Lines inside code fences are text, never headings, and a repeated heading adds to its section. */
-function sections(body: string): Map<string, string> {
+export function sections(body: string): Map<string, string> {
   const found = new Map<string, string>();
   let current: string | null = null;
   let fence: string | null = null;

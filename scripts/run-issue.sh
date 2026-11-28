@@ -265,6 +265,10 @@ if [[ $CONTRACT == pull-request ]]; then
 elif [[ $CONTRACT == review ]]; then
   HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/standards/standards.ts review-hook \"$RUN_DIR/gates.jsonl\"" \
     '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
+elif [[ $CONTRACT == spec ]]; then
+  # A spec carries one verification command or a reason it has none (#88); the hook only parses it.
+  HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/gates/spec-hook.ts \"$RUN_DIR/gates.jsonl\"" \
+    '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
 fi
 source "$ROOT/scripts/agent-settings.sh"
 agent_settings "$CONTRACT" "$KEY_DIR" "$GIT_PARENT" "$HOOKS" > "$RUN_DIR/settings.json"
@@ -402,6 +406,14 @@ if [[ $CONTRACT == note ]]; then
 fi
 
 if [[ $CONTRACT == spec ]]; then
+  # The stop hook gave the agent its chances; this is the check that decides. A spec without a valid
+  # Verification section is not published (#88).
+  printf '%s\n' "$SUMMARY" > "$RUN_DIR/spec.md"
+  if ! (cd "$ROOT" && node_modules/.bin/tsx platform/gates/verification.ts "$RUN_DIR/spec.md" 2>"$RUN_DIR/check-verification.txt"); then
+    echo "run $RUN_ID: the spec has no valid Verification section, so it was not published; see $RUN_DIR/check-verification.txt" >&2
+    cat "$RUN_DIR/check-verification.txt" >&2
+    exit 1
+  fi
   printf '%s\n\n%s\n' "$SPEC_MARKER" "$SUMMARY"
   OUTCOME=done
   exit 0

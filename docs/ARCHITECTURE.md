@@ -213,6 +213,16 @@ Not yet: the replay harness (`platform/bench/`) still chains a case's stages by 
 
 Tested by: TL-18 (`docs/notes/18-shared-platform.md`).
 
+### A spec names the command that proves the change (#88)
+
+A pull request's Evidence section is checked only for not being empty, and the review agent judges by reading whether the tests would fail without the change. Neither is proof. The benchmark's cases already carry one: `checks`, a shell line that exits non-zero at `base_sha` and zero on the reference. Production runs had none, so the spec now carries it.
+
+- **A required `## Verification` section.** One shell command on one line in a fenced `sh` block, which must fail on the repository as it is and pass once the change is right; or the single line `None: <why>` when no command can tell (prose only). Both factories' spec prompts ask for it, because the hook is chosen by the `spec` contract, not by the factory.
+- **A Stop hook and a post-run check, both only parsing.** `platform/gates/spec-hook.ts` refuses the stop with the problems until `parseVerification` (`platform/gates/verification.ts`) finds none, gives up after `MAX_BLOCKS`, and lets `QUESTION:` through. After the run, `run-issue.sh` parses the final spec again, as it runs `check-review`: a spec still in error is printed to stderr, nothing is published, and the run exits 1, so the issue goes to `factory:needs-human`. The parser reuses `sections()` from `pr-description.ts`, so a heading in a code fence is text. Neither runs code from the clone, so neither needs a sandbox.
+- **The command is not run yet.** Running it in a sandbox, at the implement gate, is the next ticket. Until then the line is a claim a reviewer can read, not one the platform has checked.
+
+Tested by: `platform/gates/verification.test.ts` and the fake-`claude` test in `platform/bench/bench.test.ts` (`docs/notes/88-spec-verification.md`).
+
 ### The meta-factory edits only definitions (TL-22)
 
 The meta-agent reads the run log, picks the worst metric and opens a PR against `factories/`. Branch rules and the validator stop it touching `platform/`. The benchmark gate (TL-23) must pass before a human sees the PR.
