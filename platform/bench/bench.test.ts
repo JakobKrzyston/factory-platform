@@ -2,7 +2,7 @@
  *  to GitHub and mark its rows benchmark. Run: pnpm test */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -115,7 +115,7 @@ function allowedTools(runDir: string): string[] {
 }
 
 /** A stand-in for claude: records its arguments, then finishes at once, as the run's gate would record a pass,
- *  with a change in the clone. */
+ *  with a change in the clone. A spec agent answers with spec.md beside it: run-issue.sh starts claude under env -i. */
 const FAKE_CLAUDE = `#!/usr/bin/env bash
 if [[ \${1:-} == --version ]]; then echo "0.0.0 (fake)"; exit 0; fi
 args=("$@")
@@ -126,6 +126,9 @@ cat > /dev/null
 git log --all --format=%H > "$run_dir/history.txt"
 if [[ $(jq -r .contract "$run_dir/run.json") == review ]]; then
   result=$'## Findings\\n\\nNone.'
+elif [[ $(jq -r .contract "$run_dir/run.json") == spec ]]; then
+  echo '{"passed": true, "checks": [], "description_problems": []}' >> "$run_dir/gates.jsonl"
+  result=$(cat "$(dirname "$0")/spec.md")
 else
   echo '{"passed": true, "checks": [], "description_problems": []}' >> "$run_dir/gates.jsonl"
   echo replayed > replayed.txt
@@ -199,12 +202,13 @@ test(
     write("git", `#!/usr/bin/env bash\necho "git $*" >> "${calls}"\nexec "${sh(work, "which", "git")}" "$@"\n`);
     write("claude", FAKE_CLAUDE);
 
-    const replay = (agent: string, patch: string) => {
+    const replay = (agent: string, patch: string, extra: Record<string, string> = {}, fakeSpec = "") => {
+      writeFileSync(join(bin, "spec.md"), fakeSpec);
       const file = join(work, `${agent}.json`);
       const spec = { user: { login: "factory" }, body: "<!-- factory:spec -->\n\nWrite replayed.txt." };
       writeFileSync(file, JSON.stringify({ source: target, base: "main", base_sha: baseSha, title: "T", body: "B", comments: [spec], patch }));
       return spawnSync("bash", [join(root, "scripts/run-issue.sh"), agent, "https://github.com/o/r/issues/7"], {
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, ANTHROPIC_API_KEY: "test", DATABASE_URL: "", REPLAY: file, FACTORY: "demo" },
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, ANTHROPIC_API_KEY: "test", DATABASE_URL: "", REPLAY: file, FACTORY: "demo", ...extra },
         encoding: "utf8",
       });
     };
@@ -234,7 +238,8 @@ test(
 
     // Every contract's system prompt ends with the platform's distress paragraph, and no text a run publishes or
     // prints keeps a distress line (#87).
-    const plan = replay("plan", patch);
+    const good = "## Tests\nT\n\n## Verification\n```sh\npnpm test\n```\n";
+    const plan = replay("plan", patch, {}, good);
     assert.equal(plan.status, 0, plan.stderr);
     assert.match(plan.stdout, /^<!-- factory:spec -->/);
     const triage = replay("triage", patch);
@@ -251,10 +256,6 @@ test(
     for (const out of [build.stdout, check.stdout, plan.stdout, triage.stdout, readFileSync(check.stdout.trim(), "utf8")]) {
       assert.doesNotMatch(out, /DISTRESS/);
     }
-
-    const log = readFileSync(calls, "utf8");
-    assert.doesNotMatch(log, /^gh /m);
-    assert.doesNotMatch(log, /^git .*\bpush\b/m);
 
     const db = await openRunLog("", join(root, ".runlog/runlog.db"));
     const rows = await db.query("SELECT role, status, benchmark, checks_passed, cost_usd FROM runs ORDER BY started_at");
@@ -275,5 +276,37 @@ test(
     );
     assert.deepEqual(await readRuns(db), []);
     await db.close();
+
+    // A spec agent, in either factory and in replay, runs under the spec hook, and its spec is checked after the run (#88).
+    for (const factory of ["demo", "docs"]) {
+      const agentName = factory === "demo" ? "plan" : "spec";
+      const ok = replay(agentName, "", { FACTORY: factory }, good);
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.match(ok.stdout, /^<!-- factory:spec -->\n\n## Tests/);
+      // The settings of the run just made: the newest settings.json, not any run's.
+      const runs = join(root, ".runlog/runs");
+      const newest = readdirSync(runs)
+        .map((d) => join(runs, d, "settings.json"))
+        .filter((f) => existsSync(f))
+        .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs)
+        .at(-1) as string;
+      assert.match(readFileSync(newest, "utf8"), /spec-hook\.ts/);
+      const bad = replay(agentName, "", { FACTORY: factory }, "## Tests\nT\n");
+      assert.equal(bad.status, 1);
+      assert.equal(bad.stdout, "");
+      assert.match(bad.stderr, /no `## Verification` section/);
+      const none = replay(agentName, "", { FACTORY: factory }, "## Verification\nNone: prose only\n");
+      assert.equal(none.status, 0, none.stderr);
+    }
+
+    const log = readFileSync(calls, "utf8");
+    assert.doesNotMatch(log, /^gh /m);
+    assert.doesNotMatch(log, /^git .*\bpush\b/m);
+
+    const specDb = await openRunLog("", join(root, ".runlog/runlog.db"));
+    const specRows = await specDb.query("SELECT benchmark FROM runs WHERE role IN ('plan', 'spec')");
+    assert.equal(specRows.length, 7);
+    assert.ok(specRows.every((r) => r.benchmark === 1));
+    await specDb.close();
   },
 );

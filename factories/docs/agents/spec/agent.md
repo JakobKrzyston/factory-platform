@@ -27,6 +27,9 @@ Each fact the new text will state (a command, a path, a field, a default, a beha
 ## Checks
 The commands that must still pass, such as the repository's test script.
 
+## Verification
+One shell command, on one line, in a fenced `sh` block. It must exit non-zero on the repository as it is now and exit 0 once the change is made correctly. It runs in a sandbox with no network, from the repository root, after the dependencies are installed. A change to prose alone has no such command: write the single line `None: <why>` instead of a block. A command belongs here only when it can tell the change from no change, such as a test that checks a document against the code (`docs/PLAN.md` against `docs/roadmap.ts`) or a `grep` for a sentence that must now be present or absent.
+
 ## Out of scope
 What a reasonable writer might also do but must not, such as fixing the code the documentation describes.
 

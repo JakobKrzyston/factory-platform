@@ -213,6 +213,16 @@ Not yet: the replay harness (`platform/bench/`) still chains a case's stages by 
 
 Tested by: TL-18 (`docs/notes/18-shared-platform.md`).
 
+### A spec names the command that proves the change (#88)
+
+A pull request's Evidence section is checked only for not being empty, and the review agent judges by reading whether the tests would fail without the change. Neither is proof. The benchmark's cases already carry one: `checks`, a shell line that exits non-zero at `base_sha` and zero on the reference. Production runs had none, so the spec now carries it.
+
+- **A required `## Verification` section.** One shell command on one line in a fenced `sh` block, which must fail on the repository as it is and pass once the change is right; or the single line `None: <why>` when no command can tell (prose only). Both factories' spec prompts ask for it, because the hook is chosen by the `spec` contract, not by the factory.
+- **A Stop hook and a post-run check, both only parsing.** `platform/gates/spec-hook.ts` refuses the stop with the problems until `parseVerification` (`platform/gates/verification.ts`) finds none, gives up after `MAX_BLOCKS`, and lets `QUESTION:` through. After the run, `run-issue.sh` parses the final spec again, as it runs `check-review`: a spec still in error is printed to stderr, nothing is published, and the run exits 1, so the issue goes to `factory:needs-human`. The parser reuses `sections()` from `pr-description.ts`, so a heading in a code fence is text. Neither runs code from the clone, so neither needs a sandbox.
+- **The command is not run yet.** Running it in a sandbox, at the implement gate, is the next ticket. Until then the line is a claim a reviewer can read, not one the platform has checked.
+
+Tested by: `platform/gates/verification.test.ts` and the fake-`claude` test in `platform/bench/bench.test.ts` (`docs/notes/88-spec-verification.md`).
+
 ### Agents report trouble with their environment in a `DISTRESS:` line (#87)
 
 An agent had one way to tell a person anything: end the run with `QUESTION:`, which discards its work. A problem it worked around, such as a tool refused or a command missing, went unreported, though those are the most useful platform bugs found so far. Now any message may hold a line starting `DISTRESS:` and one sentence, and the agent carries on. `run-issue.sh` collects the lines into the run log, where the meta-factory (TL-22) can read them beside the metrics.
@@ -221,7 +231,7 @@ An agent had one way to tell a person anything: end the run with `QUESTION:`, wh
 - **The paragraph is platform text.** `platform/distress/prompt.md` is appended to every contract's system prompt, last, by `run-issue.sh`. A definition, which the meta-factory may edit, cannot remove it, so no factory change can silence the channel.
 - **Only the agent's own words count.** `distressLines` reads the text blocks of assistant messages outside code fences, never tool results or user content, so an issue body or a file cannot forge an entry. At most 10 lines of 500 characters per run, so a looping agent cannot flood the table.
 - **Collected where the tokens already are.** `finishRun` reads the transcript for tokens and cost, and writes the `distress` rows in the same call, before it checks the row's status. A run killed before its trap is finished by the workflow's fallback step, which still records them, and writing twice adds nothing.
-- **Never published.** `run-issue.sh` strips the lines from the final message once, before it is read as a `QUESTION:`, a spec, a triage note, a review or a PR description, and both stop hooks check the stripped message. A distress line therefore can neither satisfy nor fail the description or citation checks, and does not reach GitHub.
+- **Never published.** `run-issue.sh` strips the lines from the final message once, before it is read as a `QUESTION:`, a spec, a triage note, a review or a PR description, and every stop hook checks the stripped message: the pull-request gate, the review's citation gate and the spec's verification gate (#88). A distress line therefore can neither satisfy nor fail any of them, and does not reach GitHub.
 - **Read on the dashboard.** The newest 50 production lines, and the benchmark runs' lines in a collapsed table.
 
 Not yet: acting on the lines (filing issues, feeding the meta-factory) is TL-22's. The idea is from Will Larson's team's `distress` tool (https://lethain.com/passing-100-prs-in-a-week/).

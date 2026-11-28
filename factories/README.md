@@ -79,7 +79,7 @@ Documented in [`code/agents/README.md`](code/agents/README.md): `description`, `
 | Contract | Given | Gate | Its answer |
 | --- | --- | --- | --- |
 | `note` | the issue and its trusted comments | none | printed; the queue posts it with the trigger's `comment.md` |
-| `spec` | the same | none | printed under the `<!-- factory:spec -->` marker, which a `review` agent finds it by |
+| `spec` | the same | a Stop hook refuses a spec without a valid `## Verification` section: one command in a fenced `sh` block, or `None: <why>` (`platform/gates/verification.ts`) | printed under the `<!-- factory:spec -->` marker, which a `review` agent finds it by |
 | `pull-request` | the same; a clone on a new branch | the checks and the description check (`platform/gates/`) | a draft PR, whose description is the agent's final message |
 | `review` | the latest spec comment and the PR's diff only, in a checkout of the PR's head without its git metadata | every finding cites a standing rule (`platform/standards/`) | a comment on the PR; it cannot ask a question |
 
