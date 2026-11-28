@@ -382,7 +382,10 @@ jq \
 
 # The agent's final message, without its DISTRESS: lines (#87): those are for the run log, and what is published
 # (a PR description, a spec, a triage note, a review) and the QUESTION: check below all read this stripped text.
-SUMMARY=$(jq -r '.result // ""' <<<"$RESULT" | (cd "$ROOT" && node_modules/.bin/tsx platform/distress/distress.ts strip))
+SUMMARY=$(jq -r '.result // ""' <<<"$RESULT" | (cd "$ROOT" && node_modules/.bin/tsx platform/distress/distress.ts strip)) || {
+  echo "run $RUN_ID: could not strip the DISTRESS: lines from the final message, so nothing is published; see $RUN_DIR" >&2
+  exit 1
+}
 # A reviewer never sees comments, so nobody could answer it a question; whatever
 # it says is its review.
 if [[ $CONTRACT != review && $STATUS -eq 0 && $SUMMARY == QUESTION:* ]]; then

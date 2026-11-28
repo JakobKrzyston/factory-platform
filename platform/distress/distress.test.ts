@@ -52,11 +52,22 @@ test("a truncated last line, an empty line and a message streamed once per block
 
 test("stripDistress removes the lines and leaves every other byte alone", () => {
   assert.equal(stripDistress("a\nDISTRESS: x\nb\n"), "a\nb\n");
-  assert.equal(stripDistress("DISTRESS: x\n\n## Risk\n\n  indented  \r\nend"), "\n## Risk\n\n  indented  \r\nend");
+  assert.equal(stripDistress("DISTRESS: x\n\n## Risk\n\n  indented  \r\nend"), "## Risk\n\n  indented  \r\nend");
   assert.equal(stripDistress("a\nDISTRESS: x"), "a");
   assert.equal(stripDistress("DISTRESS:"), "");
   const clean = "no lines here\n\n\nat all \n";
   assert.equal(stripDistress(clean), clean);
+});
+
+test("a distress line and a blank line before QUESTION: still leave a message that starts with QUESTION:", () => {
+  assert.equal(stripDistress("DISTRESS: gh is missing.\n\nQUESTION: Which API?"), "QUESTION: Which API?");
+  assert.equal(stripDistress("DISTRESS: a\r\n\r\nQUESTION: b"), "QUESTION: b");
+});
+
+test("a fence of four backticks is not closed by a three-backtick line inside it", () => {
+  const text = "````markdown\n```sh\nDISTRESS: example\n```\n````\nDISTRESS: real";
+  assert.deepEqual(distressLines(jsonl(said(text))), ["real"]);
+  assert.equal(stripDistress(text), "````markdown\n```sh\nDISTRESS: example\n```\n````");
 });
 
 test("stripDistress keeps a distress line inside a fence, and a line that only mentions the prefix", () => {

@@ -11,14 +11,17 @@ export const MAX_LINES = 10;
 /** The most characters kept from one line. */
 export const MAX_CHARS = 500;
 
-/** Calls `visit` with each line of a message that is outside a code fence. A fence opens on a line starting with
- *  three backticks or tildes and closes on a line starting with the same three. */
+/** Calls `visit` with each line of a message that is outside a code fence. As in CommonMark, a fence opens on a
+ *  line starting with three or more backticks or tildes and closes only on a run of the same character at least as
+ *  long, so a ```` fence can hold a ``` block. */
 function outsideFences(message: string, visit: (line: string, index: number) => void): void {
   let fence: string | null = null;
   message.split("\n").forEach((line, index) => {
-    const marker = /^\s*(```|~~~)/.exec(line)?.[1];
-    if (marker && (fence === null || fence === marker)) {
-      fence = fence === null ? marker : null;
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && fence === null) {
+      fence = marker;
+    } else if (marker && marker[0] === fence?.[0] && marker.length >= fence.length) {
+      fence = null;
     } else if (fence === null) {
       visit(line, index);
     }
@@ -62,7 +65,8 @@ export function distressLines(transcript: string): string[] {
 
 /** Removes the distress lines from a message and leaves every other byte as it was.
  *  Args: message: an agent's message. A `DISTRESS:` line inside a code fence is text, so it stays.
- *  Returns: the message without those lines, and without the newline each ended with. */
+ *  Returns: the message without those lines, and without the newline each ended with. Blank lines left at the start
+ *  are dropped too, so a message that opened with a distress line and a blank line still starts with QUESTION:. */
 export function stripDistress(message: string): string {
   const drop = new Set<number>();
   outsideFences(message, (line, index) => {
@@ -72,7 +76,8 @@ export function stripDistress(message: string): string {
   return message
     .split("\n")
     .filter((_, index) => !drop.has(index))
-    .join("\n");
+    .join("\n")
+    .replace(/^(\s*\n)+/, "");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

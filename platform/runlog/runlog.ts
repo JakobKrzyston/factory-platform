@@ -155,10 +155,15 @@ export async function finishRun(db: RunLog, id: string, status: string, runDir?:
   if (!row) throw new Error(`no run log row with id ${id}`);
   const file = (name: string) => (runDir && existsSync(join(runDir, name)) ? readFileSync(join(runDir, name), "utf8") : "");
   // Before the status check, so a fallback that finds the row already ended still records what the transcript
-  // holds. seq is 1-based, and the insert is a no-op for a row that exists, so repeating it adds nothing.
+  // holds. seq is 1-based, and the insert is a no-op for a row that exists, so repeating it adds nothing. A line
+  // the database refuses (Postgres refuses a NUL) is reported, never allowed to stop the run's row from ending.
   const transcript = file("transcript.jsonl");
-  for (const [i, text] of distressLines(transcript).entries()) {
-    await db.query("INSERT INTO distress (run_id, seq, text) VALUES (?, ?, ?) ON CONFLICT (run_id, seq) DO NOTHING", [id, i + 1, text]);
+  try {
+    for (const [i, text] of distressLines(transcript).entries()) {
+      await db.query("INSERT INTO distress (run_id, seq, text) VALUES (?, ?, ?) ON CONFLICT (run_id, seq) DO NOTHING", [id, i + 1, text]);
+    }
+  } catch (error) {
+    console.error(`run log: could not record the distress lines of ${id}: ${(error as Error).message}`);
   }
   if (row.status !== "running") return false;
 

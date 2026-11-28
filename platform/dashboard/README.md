@@ -38,7 +38,7 @@ After where issues wait, a section shows the `distress` table (#87): lines agent
 
 ## Benchmark scores
 
-After where issues wait, a section shows the `scores` table (TL-16), for benchmark runs only. Per factory, one row per factory version benchmarked (`factory_sha`, newest first), with the date of its first scored run, how many runs were scored, and each scorer's mean over the runs it graded, with how many that was. A version's every score, with its issue, role and reason, is in a collapsed table under it. A version benchmarked several times is one row, so its means pool the runs.
+After the distress lines, a section shows the `scores` table (TL-16), for benchmark runs only. Per factory, one row per factory version benchmarked (`factory_sha`, newest first), with the date of its first scored run, how many runs were scored, and each scorer's mean over the runs it graded, with how many that was. A version's every score, with its issue, role and reason, is in a collapsed table under it. A version benchmarked several times is one row, so its means pool the runs.
 
 It is a table, not a chart: versions are not a time axis, and two versions benchmarked on one day would sit on top of each other. A mean hides a case that got worse while another got better; the collapsed table is where to look.
 
