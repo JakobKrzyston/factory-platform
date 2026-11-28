@@ -119,6 +119,28 @@ test("the hook refuses a final message that is a note about a fix, then lets the
   );
 });
 
+test("a distress line neither satisfies nor fails the description check (#87)", () => {
+  const dir = scratch();
+  const run = scratch({ "base-package.json": JSON.stringify({ scripts: {} }) });
+  const config: GateConfig = { checkout: dir, package_json: join(run, "base-package.json"), log: join(run, "gates.jsonl"), deny_read: [] };
+  writeFileSync(join(run, "gate.json"), JSON.stringify(config));
+  const hook = (message: string) =>
+    spawnSync(process.execPath, ["--import", "tsx", "platform/gates/stop-hook.ts", join(run, "gate.json")], {
+      cwd: ROOT,
+      encoding: "utf8",
+      input: stopInput(message),
+    });
+  // Distress lines added to an incomplete description do not complete it, and to a complete one do not spoil it.
+  assert.equal(hook(`DISTRESS: ## Risk\n## Evidence\nFixed the lint error.`).status, 2);
+  assert.equal(hook(`DISTRESS: gh was refused.\n${DESCRIPTION}\nDISTRESS: lint was slow.\n`).status, 0);
+  // A question is still a question with a distress line before or after it, and runs no checks.
+  assert.equal(hook("DISTRESS: x\nQUESTION: Which one?").status, 0);
+  assert.equal(hook("QUESTION: Which one?\nDISTRESS: x").status, 0);
+  const lines = readFileSync(config.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(lines.length, 2, "the QUESTION: messages ran no checks");
+  assert.deepEqual(lines.map((l) => l.description_problems.length > 0), [true, false]);
+});
+
 test("an agent stopping to ask a question is let through without running the checks", () => {
   const dir = scratch();
   const run = scratch({ "base-package.json": JSON.stringify({ scripts: { test: "exit 1" } }) });

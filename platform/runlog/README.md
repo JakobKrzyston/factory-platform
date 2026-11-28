@@ -1,6 +1,6 @@
 # Run log
 
-One row per agent run, in a table called `runs`, one row per score a scorer gave a benchmark run, in `scores` (TL-16), and one row per stretch an issue spent in a factory state, in `transitions` (#86). The schema is [`migrations/`](migrations/), and the same files run on SQLite (locally, `.runlog/runlog.db`) and on Neon Postgres (in the cloud), so the two cannot drift.
+One row per agent run, in a table called `runs`, one row per score a scorer gave a benchmark run, in `scores` (TL-16), one row per stretch an issue spent in a factory state, in `transitions` (#86), and one row per `DISTRESS:` line an agent wrote, in `distress` (#87). The schema is [`migrations/`](migrations/), and the same files run on SQLite (locally, `.runlog/runlog.db`) and on Neon Postgres (in the cloud), so the two cannot drift.
 
 ```sh
 pnpm runlog:migrate   # SQLite in .runlog/, or Postgres when DATABASE_URL is set (.env.local is read if present)
@@ -98,6 +98,18 @@ The runs time the agents; `transitions` times the waits between them, such as an
 | `seconds` | integer | Elapsed seconds from `entered_at` to `left_at`, null while `left_at` is. Stored for the same reason as `wall_seconds`: the dashboard does no date arithmetic. |
 
 The table has no `factory` column: when two factories serve one repository, a stretch cannot yet say whose it was.
+
+## Distress
+
+An agent may write a line starting `DISTRESS:` in any message to say what in its environment got in the way (#87; the decision is in `docs/ARCHITECTURE.md`). `finishRun` reads the run directory's `transcript.jsonl` and writes one row per line to `distress`, from [`migrations/004_distress.sql`](migrations/004_distress.sql). It does so before it looks at the row's status, so the workflow's fallback step records the lines of a run killed before its trap; running it again changes nothing (`ON CONFLICT DO NOTHING`).
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `run_id` | text | The run that wrote the line, `runs.id`. |
+| `seq` | integer | The line's place in the run, 1-based, in transcript order. With `run_id` it is the key. |
+| `text` | text | The line without `DISTRESS:`, trimmed, never empty. |
+
+Only assistant messages' text outside code fences is read, never tool results or user content, so an issue or a file cannot forge a line. A run keeps at most 10 lines, of at most 500 characters each; later lines and later characters are dropped. A run with none writes no rows.
 
 ## Dialect differences
 

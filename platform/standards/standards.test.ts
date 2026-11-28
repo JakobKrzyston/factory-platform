@@ -239,6 +239,19 @@ test("the review hook lets a cited review finish, refuses an uncited one, and gi
   assert.equal(reviewVerdict(undefined, rules, 0).block, true);
 });
 
+test("the review hook checks the message without its distress lines (#87)", () => {
+  const log = join(mkdtempSync(join(tmpdir(), "review-hook-")), "gates.jsonl");
+  const hook = (message: string) =>
+    spawnSync(process.execPath, ["--import", "tsx", "platform/standards/standards.ts", "review-hook", log], {
+      input: JSON.stringify({ hook_event_name: "Stop", last_assistant_message: message }),
+      encoding: "utf8",
+    });
+  // A distress line is not a finding, so it needs no citation; and it does not cure an uncited one.
+  assert.equal(hook("DISTRESS: gh was refused.\n## Findings\n\nNone.\n").status, 0);
+  assert.equal(hook("## Findings\n- [R-1] `a.ts:1` — blocking: a key\nDISTRESS: lint was slow\n").status, 0);
+  assert.equal(hook("## Findings\n- `a.ts:1` — blocking: uncited\nDISTRESS: [R-1]\n").status, 2);
+});
+
 test("the review hook, started as Claude Code starts it, blocks with exit 2 and logs each attempt", () => {
   const log = join(mkdtempSync(join(tmpdir(), "review-hook-")), "gates.jsonl");
   const hook = (message: string) =>
