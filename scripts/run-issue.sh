@@ -218,9 +218,13 @@ elif [[ $CONTRACT == review ]]; then
   PR_HEAD=$(jq -r .headRefOid <<<"$PR")
   PR_BASE=$(jq -r .baseRefName <<<"$PR")
 fi
+# The newest trusted spec comment, or nothing: the review contract reviews against it and the pull-request
+# contract runs its verification command.
+spec_comment() {
+  jq -r --arg marker "$SPEC_MARKER" '[.[] | select(.body | startswith($marker))] | last | .body // ""' <<<"$TRUSTED_COMMENTS"
+}
 if [[ $CONTRACT == review ]]; then
-  SPEC=$(jq -r --arg marker "$SPEC_MARKER" \
-    '[.[] | select(.body | startswith($marker))] | last | .body // ""' <<<"$TRUSTED_COMMENTS")
+  SPEC=$(spec_comment)
   if [[ -z $SPEC ]]; then
     echo "no spec comment on #$NUMBER to review against" >&2
     exit 1
@@ -236,6 +240,32 @@ if [[ -f $WORKDIR/package.json ]]; then cp "$WORKDIR/package.json" "$RUN_DIR/bas
 # so no dependency's code runs with this script's credentials.
 if [[ -f $WORKDIR/pnpm-lock.yaml ]]; then
   (cd "$WORKDIR" && env -i PATH="$PATH" HOME="$HOME" pnpm install --frozen-lockfile --ignore-scripts --silent)
+fi
+# The spec's verification command (#89), for the pull-request contract. It must fail on the untouched base, or it
+# cannot tell the change from no change. VERIFICATION_JSON is what run.json records: {command, base_exit},
+# {none}, or null for no spec or no valid section (a spec written before #88).
+VERIFICATION_COMMAND=
+VERIFICATION_JSON=null
+if [[ $CONTRACT == pull-request ]]; then
+  PARSED=$(spec_comment | (cd "$ROOT" && node_modules/.bin/tsx platform/gates/verify-base.ts parse))
+  if jq -e 'has("command")' <<<"$PARSED" > /dev/null; then
+    VERIFICATION_COMMAND=$(jq -r .command <<<"$PARSED")
+    BASE_RESULT=$(cd "$ROOT" && node_modules/.bin/tsx platform/gates/verify-base.ts run "$WORKDIR" "$VERIFICATION_COMMAND" "$HOME" "$KEY_DIR") || {
+      echo "run $RUN_ID: could not run the spec's verification command on the base; see $RUN_DIR" >&2
+      exit 1
+    }
+    BASE_EXIT=$(jq -r .exit_code <<<"$BASE_RESULT")
+    if [[ $BASE_EXIT -eq 0 ]]; then
+      QUESTION="The spec's verification command already passes before any change, so it proves nothing: $VERIFICATION_COMMAND. Should the spec be rewritten?"
+      echo "run $RUN_ID: the verification command passes on the base, so no agent starts; see $RUN_DIR" >&2
+      printf 'QUESTION: %s\n' "$QUESTION"
+      OUTCOME=needs_human
+      exit 3
+    fi
+    VERIFICATION_JSON=$(jq -nc --arg command "$VERIFICATION_COMMAND" --argjson base_exit "$BASE_EXIT" '{command: $command, base_exit: $base_exit}')
+  elif jq -e 'has("none")' <<<"$PARSED" > /dev/null; then
+    VERIFICATION_JSON=$(jq -c '{none: .none}' <<<"$PARSED")
+  fi
 fi
 # Only after installing: the PR's head is agent-written, and pnpm runs a
 # .pnpmfile.cjs it finds even with --ignore-scripts, outside any sandbox.
@@ -253,8 +283,9 @@ elif [[ $CONTRACT == pull-request ]]; then
   repo_git switch --quiet -c "$BRANCH"
 fi
 jq -n --arg checkout "$WORKDIR" --arg run_dir "$RUN_DIR" --arg home "$HOME" --arg key_dir "$KEY_DIR" \
+  --arg verification "$VERIFICATION_COMMAND" \
   '{checkout: $checkout, package_json: "\($run_dir)/base-package.json", log: "\($run_dir)/gates.jsonl",
-    deny_read: [$home, $key_dir]}' > "$RUN_DIR/gate.json"
+    deny_read: [$home, $key_dir], verification: (if $verification == "" then null else $verification end)}' > "$RUN_DIR/gate.json"
 
 # Bash runs in the OS sandbox (scripts/agent-settings.sh). The stop hook runs outside it,
 # and runs the checks in a sandbox of its own (platform/gates/checks.ts). It runs
@@ -313,12 +344,12 @@ jq -n \
   --arg model "$MODEL" --argjson time_limit "$TIME_LIMIT_SECONDS" --argjson budget "$BUDGET_USD" \
   --arg tools "$TOOLS" --arg permission_mode "$PERMISSION_MODE" \
   --arg claude_version "$(claude --version)" --arg started_at "$(date -u +%FT%TZ)" \
-  --slurpfile settings "$RUN_DIR/settings.json" \
+  --slurpfile settings "$RUN_DIR/settings.json" --argjson verification "$VERIFICATION_JSON" \
   '{run_id: $run_id, run_log_id: $run_log_id, role: $role, contract: $contract, issue: $issue, repo: $repo, base: $base, branch: $branch,
     working_directory: $workdir, model: $model, time_limit_seconds: $time_limit,
     budget_usd: $budget, tools: ($tools | split(",")), allowed_tools: $ARGS.positional,
     permission_mode: $permission_mode, settings: $settings[0],
-    claude_version: $claude_version, started_at: $started_at}' \
+    claude_version: $claude_version, started_at: $started_at, verification: $verification}' \
   --args "${ALLOWED_TOOLS[@]}" > "$RUN_DIR/run.json"
 
 echo "run $RUN_ID: $ROLE agent ($CONTRACT) working in $WORKDIR (limit ${TIME_LIMIT_SECONDS}s)" >&2
@@ -376,6 +407,7 @@ jq \
         model_id: $model_id, files_changed: $files_changed, github_dir_changed: ($workflows_changed > 0),
         checks_passed: (if .contract == "pull-request" then ($gates | last | .passed // false) else null end),
         checks: ($gates | last | .checks // []),
+        verification: (if .verification.command then .verification + {head_exit: ($gates | last | .checks // [] | map(select(.name == "verification")) | first | .exit_code)} else .verification end),
         description_problems: ($gates | last | .description_problems // []),
         gate_attempts: ($gates | length), gate_failures: ($gates | map(select((.passed | not) or ((.description_problems // []) | length > 0))) | length),
         result_subtype: $result.subtype, is_error: $result.is_error,
@@ -485,7 +517,7 @@ PR_BODY="${SUMMARY:-The agent left no summary.}
 
 Opened unattended by \`scripts/run-issue.sh\` in [factory-platform](https://github.com/JakobKrzyston/factory-platform). A human reviews and merges.
 
-$(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tools | \(.tools | join(", ")) (file tools limited to the clone, Bash sandboxed) |\n| Checks | \(if .checks == [] then "none defined" else (.checks | map(.name) | join(", ")) + " passed" end); \(.gate_failures) of \(.gate_attempts) attempts to finish refused |\n| Time limit | \(.time_limit_seconds)s |\n| Turns | \(.num_turns) |\n| Agent time | \(.duration_ms / 1000 | floor)s |\n| Cost | $\(.cost_usd * 100 | round / 100) |"' "$RUN_DIR/run.json")
+$(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tools | \(.tools | join(", ")) (file tools limited to the clone, Bash sandboxed) |\n| Checks | \(if .checks == [] then "none defined" else (.checks | map(.name) | join(", ")) + " passed" end); \(.gate_failures) of \(.gate_attempts) attempts to finish refused |\n| Time limit | \(.time_limit_seconds)s |\n| Turns | \(.num_turns) |\n| Agent time | \(.duration_ms / 1000 | floor)s |\n| Cost | $\(.cost_usd * 100 | round / 100) |\n| Verification | \(.verification | if . == null then "the spec named none" elif has("none") then "none: \(.none | gsub("[|\n]"; " "))" else "``\(.command | gsub("[|\n]"; " "))``: failed on the base (exit \(.base_exit)), passes on this change" end) |"' "$RUN_DIR/run.json")
 
 Closes #$NUMBER"
 

@@ -1,0 +1,27 @@
+/** The spec's verification command, for scripts/run-issue.sh's pull-request contract (#89). Run from this repository's
+ *  root, as the stop hook is, so tsx does not load the clone's tsconfig.json.
+ *
+ *  tsx platform/gates/verify-base.ts parse < spec.md
+ *      prints parseVerification's result as JSON
+ *  tsx platform/gates/verify-base.ts run <checkout> <command> <deny_read>...
+ *      runs the command once in the checkout, in the gate's sandbox, and prints {"exit_code": n}; n is -1 when the
+ *      command had no exit code (a timeout, or the sandbox failing to start). The command's output goes to stderr. */
+import { readFileSync, realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+import { runChecks } from "./checks";
+import { parseVerification } from "./verification";
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const [mode, checkout, command, ...denyRead] = process.argv.slice(2);
+  if (mode === "parse") {
+    console.log(JSON.stringify(parseVerification(readFileSync(0, "utf8"))));
+  } else if (mode === "run" && checkout && command) {
+    const [result] = runChecks(checkout, [{ name: "verification", script: command }], denyRead);
+    process.stderr.write(result.output);
+    console.log(JSON.stringify({ exit_code: result.exitCode ?? -1 }));
+  } else {
+    console.error("usage: tsx platform/gates/verify-base.ts parse < spec.md | run <checkout> <command> <deny_read>...");
+    process.exit(2);
+  }
+}

@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs"
 import { pathToFileURL } from "node:url";
 
 import { stripDistress } from "../distress/distress";
-import { type CheckResult, baseChecks, runChecks } from "./checks";
+import { type Check, type CheckResult, baseChecks, runChecks } from "./checks";
 import { descriptionProblems } from "./pr-description";
 
 /** gate.json, written by run-issue.sh before the agent starts. */
@@ -14,7 +14,13 @@ export type GateConfig = {
   package_json: string; // the clone's package.json, copied before the agent started
   log: string; // gates.jsonl: one line per attempt to finish
   deny_read: string[]; // paths the checks may not read: the owner's home and the API key's directory
+  verification?: string | null; // the spec's verification command, run after the package.json checks; undefined counts as null
 };
+
+/** The checks the gate runs: those from package.json, then the spec's verification command when there is one. */
+export function gateChecks(packageJson: string, verification?: string | null): Check[] {
+  return [...baseChecks(packageJson), ...(verification ? [{ name: "verification", script: verification }] : [])];
+}
 
 // An unfixable failure would otherwise block until the run's budget or time limit. After this many blocks the
 // hook lets the agent stop, and run-issue.sh, which reads the last line of the log, opens no pull request.
@@ -56,7 +62,7 @@ export function verdict(results: CheckResult[], blocksSoFar: number, problems: s
   const message = [
     `Quality gate: ${names.join(" and ")} failed, so you cannot finish yet.${passed.length ? ` Passed: ${passed.join(", ")}.` : ""}`,
     "Each time you try to finish, the gate runs the typecheck, lint and test scripts from package.json as it was " +
-      "when you started, in a sandbox. Fix the cause and try to finish again.",
+      "when you started, then the spec's verification command if it has one, in a sandbox. Fix the cause and try to finish again.",
     ...sections,
     ...description,
   ].join("\n\n");
@@ -65,14 +71,14 @@ export function verdict(results: CheckResult[], blocksSoFar: number, problems: s
 
 // realpath: import.meta.url has symlinks resolved and argv[1] does not.
 if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const { checkout, package_json, log, deny_read }: GateConfig = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  const { checkout, package_json, log, deny_read, verification }: GateConfig = JSON.parse(readFileSync(process.argv[2], "utf8"));
   // Claude Code passes the hook its input on stdin. A run that stops to ask a question opens no pull request
   // (run-issue.sh exits 3), so the checks have nothing to protect and would only keep the agent from asking.
   const input: { last_assistant_message?: string } = JSON.parse(readFileSync(0, "utf8") || "{}");
   // Distress lines are for the run log, not the description, so they count for neither check (#87).
   const last = stripDistress(input.last_assistant_message ?? "");
   if (last.startsWith("QUESTION:")) process.exit(0);
-  const results = runChecks(checkout, baseChecks(package_json), deny_read);
+  const results = runChecks(checkout, gateChecks(package_json, verification), deny_read);
   // A missing message fails the description check, so the hook fails closed.
   const description_problems = descriptionProblems(last);
   const blocksSoFar = existsSync(log)
