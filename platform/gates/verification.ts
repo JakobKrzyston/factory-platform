@@ -60,14 +60,18 @@ export function parseVerification(spec: string): Verification {
     problems.push(
       prose.some((line) => /^\s*None:/.test(line))
         ? "The `None:` line in `## Verification` has no text after it; say why no command can tell the difference."
-        : "The `## Verification` section has neither a fenced `sh` block nor a `None: <why>` line.",
+        : "The `## Verification` section has neither a fenced `sh` block nor a `None: <why>` line. Write the line plain, with no bullet, bold or backticks.",
     );
   }
   if (problems.length > 0) return { problems };
   return { none: none as string };
 }
 
-/** The problems with a spec, or an empty list; a missing message counts as no section. */
+/** The problems with a spec's Verification section.
+ *
+ *  Args:
+ *    spec: the spec as Markdown, or undefined when there is no message, which counts as no section.
+ *  Returns: one sentence per problem, or an empty list. */
 export function verificationProblems(spec: string | undefined): string[] {
   const result = parseVerification(spec ?? "");
   return "problems" in result ? result.problems : [];

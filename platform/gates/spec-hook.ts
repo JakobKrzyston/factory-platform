@@ -9,7 +9,12 @@ import { pathToFileURL } from "node:url";
 import { MAX_BLOCKS } from "./stop-hook";
 import { verificationProblems } from "./verification";
 
-/** What the hook does with a final message, given how many earlier attempts it refused. */
+/** What the hook does with a final message, given how many earlier attempts it refused.
+ *
+ *  Args:
+ *    message: the agent's final message, or undefined when the Stop input had none.
+ *    blocksSoFar: how many earlier attempts this hook refused in the run.
+ *  Returns: whether the spec passed, whether to refuse the stop, and the message for the agent. */
 export function specVerdict(
   message: string | undefined,
   blocksSoFar: number,

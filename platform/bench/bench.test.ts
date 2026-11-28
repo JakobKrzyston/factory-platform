@@ -2,7 +2,7 @@
  *  to GitHub and mark its rows benchmark. Run: pnpm test */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -115,7 +115,7 @@ function allowedTools(runDir: string): string[] {
 }
 
 /** A stand-in for claude: records its arguments, then finishes at once, as the run's gate would record a pass,
- *  with a change in the clone. */
+ *  with a change in the clone. A spec agent answers with spec.md beside it: run-issue.sh starts claude under env -i. */
 const FAKE_CLAUDE = `#!/usr/bin/env bash
 if [[ \${1:-} == --version ]]; then echo "0.0.0 (fake)"; exit 0; fi
 args=("$@")
@@ -128,7 +128,7 @@ if [[ $(jq -r .contract "$run_dir/run.json") == review ]]; then
   result=$'## Findings\\n\\nNone.'
 elif [[ $(jq -r .contract "$run_dir/run.json") == spec ]]; then
   echo '{"passed": true, "checks": [], "description_problems": []}' >> "$run_dir/gates.jsonl"
-  result=$FAKE_SPEC
+  result=$(cat "$(dirname "$0")/spec.md")
 else
   echo '{"passed": true, "checks": [], "description_problems": []}' >> "$run_dir/gates.jsonl"
   echo replayed > replayed.txt
@@ -198,7 +198,8 @@ test(
     write("git", `#!/usr/bin/env bash\necho "git $*" >> "${calls}"\nexec "${sh(work, "which", "git")}" "$@"\n`);
     write("claude", FAKE_CLAUDE);
 
-    const replay = (agent: string, patch: string, extra: Record<string, string> = {}) => {
+    const replay = (agent: string, patch: string, extra: Record<string, string> = {}, fakeSpec = "") => {
+      writeFileSync(join(bin, "spec.md"), fakeSpec);
       const file = join(work, `${agent}.json`);
       const spec = { user: { login: "factory" }, body: "<!-- factory:spec -->\n\nWrite replayed.txt." };
       writeFileSync(file, JSON.stringify({ source: target, base: "main", base_sha: baseSha, title: "T", body: "B", comments: [spec], patch }));
@@ -235,17 +236,22 @@ test(
     const good = "## Tests\nT\n\n## Verification\n```sh\npnpm test\n```\n";
     for (const factory of ["demo", "docs"]) {
       const agentName = factory === "demo" ? "plan" : "spec";
-      const ok = replay(agentName, "", { FACTORY: factory, FAKE_SPEC: good });
+      const ok = replay(agentName, "", { FACTORY: factory }, good);
       assert.equal(ok.status, 0, ok.stderr);
       assert.match(ok.stdout, /^<!-- factory:spec -->\n\n## Tests/);
+      // The settings of the run just made: the newest settings.json, not any run's.
       const runs = join(root, ".runlog/runs");
-      const settings = readdirSync(runs).map((d) => join(runs, d, "settings.json")).filter((f) => existsSync(f));
-      assert.ok(settings.some((f) => /spec-hook\.ts/.test(readFileSync(f, "utf8"))));
-      const bad = replay(agentName, "", { FACTORY: factory, FAKE_SPEC: "## Tests\nT\n" });
+      const newest = readdirSync(runs)
+        .map((d) => join(runs, d, "settings.json"))
+        .filter((f) => existsSync(f))
+        .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs)
+        .at(-1) as string;
+      assert.match(readFileSync(newest, "utf8"), /spec-hook\.ts/);
+      const bad = replay(agentName, "", { FACTORY: factory }, "## Tests\nT\n");
       assert.equal(bad.status, 1);
       assert.equal(bad.stdout, "");
       assert.match(bad.stderr, /no `## Verification` section/);
-      const none = replay(agentName, "", { FACTORY: factory, FAKE_SPEC: "## Verification\nNone: prose only\n" });
+      const none = replay(agentName, "", { FACTORY: factory }, "## Verification\nNone: prose only\n");
       assert.equal(none.status, 0, none.stderr);
     }
 
@@ -262,6 +268,9 @@ test(
         { role: "check", status: "done", benchmark: 1, checks_passed: null, cost_usd: 0.01 },
       ],
     );
+    const specRows = await db.query("SELECT benchmark FROM runs WHERE role IN ('plan', 'spec')");
+    assert.equal(specRows.length, 6);
+    assert.ok(specRows.every((r) => r.benchmark === 1));
     assert.deepEqual(await readRuns(db), []);
     await db.close();
   },
