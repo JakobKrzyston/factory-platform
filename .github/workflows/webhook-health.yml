@@ -1,4 +1,4 @@
-# The GitHub-to-Throughline webhook health check (TL-25). Daily, so a broken link shows up while
+# The GitHub-to-Throughline webhook health check (TL-35). Daily, so a broken link shows up while
 # GitHub can still redeliver what it missed (about three days). See platform/health/README.md.
 name: Webhook health
 on:

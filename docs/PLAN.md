@@ -56,7 +56,7 @@ An MCP server over Throughline's API so a factory agent can read the requirement
 - A factory implementer can call `get_requirement(TL-n)` and `propose_link(pr, TL-n)`.
 - Proposals created by agents are marked with their source and still require human approval.
 
-### TL-25: Health check for the GitHub-to-Throughline webhook
+### TL-35: Health check for the GitHub-to-Throughline webhook
 
 infrastructure · platform · 2026-Q4
 

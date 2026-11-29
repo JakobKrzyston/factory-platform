@@ -1,4 +1,4 @@
-/** Health check for the GitHub-to-Throughline webhook (TL-25). Lists the Throughline App's latest
+/** Health check for the GitHub-to-Throughline webhook (TL-35). Lists the Throughline App's latest
  *  webhook deliveries, then posts an unsigned request to the webhook URL GitHub delivers to, to prove
  *  it still gets past Vercel protection. Exits 1 if the latest delivery failed or the probe did not
  *  reach Throughline. Exports the two verdicts; see platform/health/README.md.
