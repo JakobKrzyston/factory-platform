@@ -26,6 +26,7 @@ The role's system prompt.
 - `contract` is `note`, `spec`, `pull-request` or `review`: what the platform gives the agent and does with its answer (`../../README.md`). The script reads it, not the role's name.
 - `model` is any name `claude --model` accepts. Changing it is a one-line change, so the benchmark (TL-15) can compare models per role.
 - `tools` is a subset of `Bash`, `Edit`, `Read` and `Write`, the four tools `run-issue.sh` confines: the file tools to the clone, Bash to the OS sandbox. Only implement has `Edit` and `Write`; `Write` is how it creates files (#67). Any other tool is refused, since it would run outside the confinement.
-- Every setting is required and an unknown one is refused (`platform/agents/agent.ts`).
+- `sources` is for the `digest` contract only, which requires it: comma-separated `http` or `https` feed URLs that `run-issue.sh` fetches for the agent (TL-24). No other contract may have it.
+- Every other setting is required, and an unknown one is refused (`platform/agents/agent.ts`).
 
 What each contract receives and what happens to its answer is the platform's, in `run-issue.sh`, and stays the same when a prompt changes. The prompt says what to do with it. The review prompt fixes the format of the findings, and `run-issue.sh` appends `review/skills/cite-standards/SKILL.md`, as one of review's own skills, and then `standards/rules.md`, as the `review` contract's rules. Every list item under the one `## Findings` section cites a rule, `[R-n]`, or says `[no rule]`. A Stop hook and then the script enforce that (`platform/standards/`), and the script's count of those findings is `review_findings`.

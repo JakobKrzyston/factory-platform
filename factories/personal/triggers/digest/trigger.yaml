@@ -1,0 +1,7 @@
+# The entry trigger: the weekly schedule or a person adds factory:digest and the foreman, digest, runs. Fields: factories/README.md.
+on: label
+label: factory:digest
+agent: digest
+next: factory:in-review
+color: "F9D0C4"
+description: Research digest. Adding this label starts the digest agent.

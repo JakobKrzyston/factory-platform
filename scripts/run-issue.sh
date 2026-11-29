@@ -19,7 +19,10 @@
 #                 pull-request, but the change may touch only the target factory's
 #                 definitions, and the PR's title and footer state the metric and the
 #                 expected direction. Prints "No metric to improve: ..." when none qualifies
-#
+#   digest        the issue and its comments, a read-only checkout, and the recent items of
+#                 the feeds the definition's `sources` names, which this script fetches
+#                 because the agent has no network (TL-24); prints the digest, which may link
+#                 only to those items
 # The agent works in a fresh clone and can only read and write that clone and run
 # sandboxed shell commands; it cannot reach GitHub. For pull-request, a stop hook refuses
 # to let it finish while the repository's typecheck, lint or test script fails. Each
@@ -34,7 +37,7 @@
 # replay reads nothing from GitHub and writes nothing to it: pull-request prints the path
 # of its changes.patch and review the path of its review.md instead of publishing them,
 # and the run's row is marked benchmark. A meta agent has no replay: its input is the
-# production run log.
+# production run log, and a digest agent has none either: its input is live feeds.
 #
 # Exit status: 0 with the role's output on stdout; 3 with the agent's question on
 # stdout when it stopped to ask one; 4, from pull-request and meta only, when the PR opened
@@ -165,6 +168,10 @@ if [[ $CONTRACT == meta && -n $REPLAY ]]; then
   echo "run: a meta agent reads the production run log, so it has no replay" >&2
   exit 1
 fi
+if [[ $CONTRACT == digest && -n $REPLAY ]]; then
+  echo "run: a digest agent reads live feeds, so it has no replay" >&2
+  exit 1
+fi
 
 # An explicit exit: bash 3.2 gives the EXIT trap a status of 0 after a failed ${VAR:?}.
 if [[ -z ${ANTHROPIC_API_KEY:-} ]]; then
@@ -172,6 +179,16 @@ if [[ -z ${ANTHROPIC_API_KEY:-} ]]; then
   exit 1
 fi
 (umask 077 && printf '%s' "$ANTHROPIC_API_KEY" > "$KEY_DIR/key")
+# A digest agent has no network, so the platform fetches its feeds (TL-24): here, outside the sandbox, before the
+# clone, so a feed that is down costs nothing. What the feeds say is untrusted, like an issue's body.
+if [[ $CONTRACT == digest ]]; then
+  SOURCES=()
+  while IFS= read -r SOURCE; do SOURCES+=("$SOURCE"); done < <(jq -r '.sources[]' <<<"$AGENT")
+  if ! (cd "$ROOT" && node_modules/.bin/tsx platform/digest/digest.ts fetch "$RUN_DIR/sources.json" "${SOURCES[@]}"); then
+    echo "run $RUN_ID: a digest source could not be fetched, so no agent starts; see $RUN_DIR" >&2
+    exit 1
+  fi
+fi
 WORKDIR=$CLONE_PARENT/repo
 # The clone's git metadata lives outside the clone, where the agent cannot write,
 # so it can neither commit nor plant hooks or config that this script's git
@@ -396,6 +413,9 @@ elif [[ $CONTRACT == spec ]]; then
 elif [[ $CONTRACT == issues ]]; then
   HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/proposals/proposals.ts proposals-hook \"$RUN_DIR/gates.jsonl\"" \
     '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
+elif [[ $CONTRACT == digest ]]; then
+  HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/digest/digest.ts digest-hook \"$RUN_DIR/gates.jsonl\" \"$RUN_DIR/sources.json\"" \
+    '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
 fi
 source "$ROOT/scripts/agent-settings.sh"
 agent_settings "$CONTRACT" "$KEY_DIR" "$GIT_PARENT" "$HOOKS" > "$RUN_DIR/settings.json"
@@ -447,6 +467,11 @@ If this output shows a crash (an uncaught exception or stack trace, a TypeError,
     PROMPT+="
 
 $(cd "$ROOT" && node_modules/.bin/tsx platform/meta/meta.ts prompt "$RUN_DIR/brief.json")"
+  fi
+  if [[ $CONTRACT == digest ]]; then
+    PROMPT+="
+
+$(cd "$ROOT" && node_modules/.bin/tsx platform/digest/digest.ts prompt "$RUN_DIR/sources.json")"
   fi
   if [[ $CONTINUING == true ]]; then
     PR_NUMBER=${PR_URL##*/}
@@ -593,6 +618,22 @@ if [[ $CONTRACT == spec ]]; then
     exit 1
   fi
   printf '%s\n\n%s\n' "$SPEC_MARKER" "$SUMMARY"
+  OUTCOME=done
+  exit 0
+fi
+
+if [[ $CONTRACT == digest ]]; then
+  # The stop hook gave the agent its chances; this is the check that decides. A digest that links to anything the
+  # platform did not fetch is not posted.
+  printf '%s\n' "$SUMMARY" > "$RUN_DIR/digest.md"
+  jq --slurpfile sources "$RUN_DIR/sources.json" '. + {sources: ($sources[0] | map({url, items: (.items | length)}))}' \
+    "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
+  if ! (cd "$ROOT" && node_modules/.bin/tsx platform/digest/digest.ts check "$RUN_DIR/digest.md" "$RUN_DIR/sources.json" 2>"$RUN_DIR/check-digest.txt"); then
+    echo "run $RUN_ID: the digest links to something the platform did not fetch, so it was not posted; see $RUN_DIR/check-digest.txt" >&2
+    cat "$RUN_DIR/check-digest.txt" >&2
+    exit 1
+  fi
+  printf '%s\n' "$SUMMARY"
   OUTCOME=done
   exit 0
 fi

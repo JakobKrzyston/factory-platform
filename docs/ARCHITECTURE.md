@@ -302,6 +302,18 @@ A meta-PR is a PR whose every changed file, from its merge-base to its head, is 
 
 Tested by: TL-23 (`docs/notes/23-benchmark-gate.md`).
 
+### A personal factory reads feeds the platform fetches (the `digest` contract, TL-24)
+
+`factories/personal/` is a weekly loop built like the maintenance factory, but its work is not about code: a schedule trigger opens a tracking issue and adds `factory:digest`, and its one agent, `digest`, posts a research digest on the issue. It is there to show the queue, the run log and the agent layout carry work that ends in no pull request. Its run is an ordinary row in the run log, with the pull-request columns null. The seventh contract, `digest`, is the one thing the platform had to add. What else assumed a pull request, and what was left as it was, is in `docs/notes/24-personal-factory.md`.
+
+- **The platform fetches; the agent stays offline.** A digest needs outside material, and no agent can reach the network: `WebFetch` would run outside the confinement, and Bash's sandbox has no network. So the definition names its feeds in a `sources` setting, which only a `digest` agent may have, and `run-issue.sh` fetches them with `platform/digest/digest.ts` before the clone, outside the sandbox. This is the same split as the meta brief: the platform reads, and the agent gets data. The agent's tools are `Read` alone. A feed that fails, answers with an error or is not RSS or Atom fails the run before an agent starts, so a feed that is down costs nothing.
+- **What a feed says is untrusted, like an issue's body.** The items reach the prompt as a list headed by a line saying they are outside data. Each summary is cut to `MAX_SUMMARY` (1200) characters, at most `MAX_ITEMS` (100) per feed, and backticks become quotes so an item cannot open a code block. A feed could still talk the agent into writing nonsense, and the worst it can do is a bad comment on one issue, because the agent can write nothing and reach nothing.
+- **The gate is the links.** An unattended digest's likeliest harm is a confident link to a paper that does not exist. The Stop hook and the check after the run refuse a digest with any link that is not a fetched item's, or more than `MAX_LINKS` (10) of them. Both limits are platform code.
+- **Only the last week.** Items dated more than `WINDOW_DAYS` (7) before the run are dropped, since the loop is weekly; undated ones are kept.
+- **No replay, and the meta-agent never targets it.** Live feeds cannot be pinned to a commit, so a `digest` agent with `REPLAY` fails at once, as a `meta` agent does. The meta-agent's candidate metrics, checks, review pass and rework, are all about pull requests, and a digest run has none of them, so the personal factory is never a candidate.
+
+Tested by: `platform/digest/digest.test.ts` (the feed reader, the window, the prompt, the gate), `platform/digest/run.test.ts` (`run-issue.sh` with a fake `claude` and `gh` and a local feed server), `platform/agents/agent.test.ts`, and `docs/notes/24-personal-factory.md`.
+
 ### Throughline keeps the roadmap (TL-1 to TL-3)
 
 `docs/roadmap.ts` is the source of truth. It renders `docs/PLAN.md`, seeds the Throughline `factory` project, and creates the tickets. PRs say `Implements TL-n`; Throughline reconciles them on merge.
