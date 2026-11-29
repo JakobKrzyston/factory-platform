@@ -113,15 +113,33 @@ export function render(result: StatusResult, markdown: boolean, now: Date = new 
 // biome-ignore lint/suspicious/noExplicitAny: REST payloads are untyped
 type Json = Record<string, any>;
 
-function getAll(path: string): Json[] {
+/** Whether a GitHub login is the factory App's: `FACTORY_BOT` when set, otherwise any login ending in `[bot]`.
+ *
+ *  Args:
+ *    login: the comment's or issue's author.
+ *  Returns: true for the App. */
+export function isApp(login: string): boolean {
+  const bot = process.env.FACTORY_BOT;
+  return bot ? login === bot : login.endsWith("[bot]");
+}
+
+/** Reads every page of a REST list with a GET request.
+ *
+ *  Args:
+ *    path: the API path, e.g. `repos/o/r/issues?state=open`.
+ *  Returns: the items of all pages. */
+export function getAll(path: string): Json[] {
   const pages: Json[][] = JSON.parse(gh(["api", "--paginate", "--slurp", path]));
   return pages.flat();
 }
 
 /** Reads the open issues in the three states from GitHub, with GET requests only. An issue left with two factory
- *  labels by a half-finished claim is listed once, under the first of needs-human, in-review, in-progress. */
-function gather(repo: string): StatusIssue[] {
-  const bot = process.env.FACTORY_BOT;
+ *  labels by a half-finished claim is listed once, under the first of needs-human, in-review, in-progress.
+ *
+ *  Args:
+ *    repo: the repository as `owner/repo`.
+ *  Returns: the issues, unsorted. */
+export function gather(repo: string): StatusIssue[] {
   const prs = getAll(`repos/${repo}/pulls?state=open&per_page=100`);
   const out: StatusIssue[] = [];
   for (const label of [NEEDS_HUMAN, IN_REVIEW, IN_PROGRESS]) {
@@ -135,7 +153,7 @@ function gather(repo: string): StatusIssue[] {
       let lastAppComment: string | null = null;
       if (label === NEEDS_HUMAN) {
         const mine = getAll(`repos/${repo}/issues/${issue.number}/comments?per_page=100`).filter((c) =>
-          bot ? c.user?.login === bot : String(c.user?.login ?? "").endsWith("[bot]"),
+          isApp(String(c.user?.login ?? "")),
         );
         lastAppComment = mine.sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1)?.body ?? null;
       }

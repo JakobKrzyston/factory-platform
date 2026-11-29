@@ -1,0 +1,55 @@
+# The owner's digest (#142): what is waiting on a person, posted to one "Waiting on you" issue, which comments
+# only when something new is waiting. `queue digest` reads the queue with GET requests and writes only that
+# issue. See platform/queue/README.md.
+name: Waiting on you
+on:
+  schedule:
+    # Hourly from 12:23 to 03:23 UTC, which is 07:23 to 22:23 in New York in winter: the owner's day. What
+    # arrives overnight, such as runs the 06:41 tick starts, is posted at 12:23. Off the hour, since GitHub
+    # delays and drops scheduled runs at the top of the hour.
+    - cron: "23 0-3,12-23 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print what would be written and write nothing
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    # The App's key is in the environment that deploys from main only (#33).
+    environment: factory
+    # The digest opens its issue when there is none, so two runs at once could both open it.
+    concurrency:
+      group: factory-digest
+      cancel-in-progress: false
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Issues write is for the tracking issue; pull requests read is for `queue status`'s PR links.
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: read
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          # Only an issue this App opened is the tracking issue.
+          FACTORY_BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          # Empty on a schedule, so only a manual run can be dry.
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then set -- --dry-run; fi
+          pnpm queue digest "${{ github.repository }}" "$@"

@@ -92,7 +92,7 @@ scripts/run-issue.sh <agent> https://github.com/<owner>/<repo>/issues/<n>
 # FACTORY picks the factory under factories/; default is code
 FACTORY=docs scripts/run-issue.sh <agent> https://github.com/<owner>/<repo>/issues/<n>
 
-pnpm queue status <owner/repo>    # what is waiting on you
+pnpm queue status <owner/repo>    # what is waiting on you; the hourly "Waiting on you" issue posts it (platform/queue/README.md)
 pnpm dashboard                    # cost, time, gate pass rate and rework, from the run log
 pnpm bench <factory> <git-ref>    # replay the benchmark against a factory version
 pnpm bench-gate main <branch> --out comment.md   # the meta-PR gate: benchmark before and after, compare
