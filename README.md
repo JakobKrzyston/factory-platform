@@ -94,6 +94,7 @@ FACTORY=docs scripts/run-issue.sh <agent> https://github.com/<owner>/<repo>/issu
 pnpm queue status <owner/repo>    # what is waiting on you
 pnpm dashboard                    # cost, time, gate pass rate and rework, from the run log
 pnpm bench <factory> <git-ref>    # replay the benchmark against a factory version
+pnpm bench-gate main <branch> --out comment.md   # the meta-PR gate: benchmark before and after, compare
 pnpm standards collect            # gather last week's human review comments as draft rules
 pnpm validate-factory factories/<name>   # check a factory before it merges
 ```

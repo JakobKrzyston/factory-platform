@@ -1,0 +1,306 @@
+/** The benchmark gate on meta-pull requests (TL-23). A meta-PR is one whose every changed file is under
+ *  `factories/`. The gate benchmarks each factory it changes twice: before (the PR's merge-base) and after (its
+ *  head). It compares each scorer's mean and blocks the PR when one regressed beyond the tolerance stated in RULES.
+ *  Exports RULES, metaChange, compare, formatComment and gate.
+ *
+ *  pnpm bench-gate <base-ref> <head-ref> --out <file> [--case <id>] [--max-usd <n>]
+ *  pnpm bench-gate <base-ref> <head-ref> --classify
+ *
+ *  Exits 0 when the PR passed or is not a meta-PR, and 1 when it is blocked or the benchmark could not run. The PR
+ *  comment, when there is one, is written to --out. --case and --max-usd are as for `pnpm bench`; --max-usd applies
+ *  to each benchmark run, so two per factory. --classify only prints `meta=true` or `meta=false`, so a workflow can
+ *  skip preparing a runner for a PR that is not a meta-PR. */
+import { execFileSync } from "node:child_process";
+import { realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+
+import { type Scorer, readScorers } from "../scorers/scorers";
+import { type Result, bench, formatSummary } from "./bench";
+import { type Case, readCases } from "./cases";
+
+/** Which way a measure improves, and how far its mean may move the other way, as a fraction of the before mean.
+ *  `better: null` means the measure is shown but never blocks. These live here, not in a factory's scorer.md,
+ *  because a meta-PR may change anything under factories/ and must not be able to loosen its own gate. */
+export const RULES: Record<string, { better: "higher" | "lower" | null; tolerance: number }> = {
+  // A case whose checks passed before must still pass.
+  tests: { better: "higher", tolerance: 0 },
+  scope: { better: "higher", tolerance: 0.1 },
+  // An agent's cost moves between two runs of the same version, so a little more is allowed before it counts
+  // (docs/notes/23-benchmark-gate.md).
+  cost: { better: "lower", tolerance: 0.25 },
+  // Fewer is better on a diff the factory implemented, but not on a review-only case, whose diff holds known defects
+  // (factories/code/scorers/findings/scorer.md).
+  findings: { better: null, tolerance: 0 },
+};
+
+/** What a PR changes, as the gate sees it. */
+export type Change =
+  | { meta: false; reason: string }
+  | {
+      meta: true;
+      mergeBase: string;
+      head: string;
+      /** Factories present at both commits with a changed file: these are benchmarked. */
+      factories: string[];
+      /** Why each other changed factory is not benchmarked. */
+      unbenched: string[];
+    };
+
+/** One scorer's comparison. Means are over the runs (a case and role) that both versions scored. */
+export type Row = {
+  scorer: string;
+  measure: string;
+  before: number | null;
+  after: number | null;
+  /** The bound `after` must stay within, or null when the scorer is not gated or compared no runs. */
+  allowed: { op: ">=" | "<="; value: number } | null;
+  compared: number;
+  /** Runs, as `<case> <role>`, that this scorer scored before and not after. */
+  lost: string[];
+  regressed: boolean;
+};
+
+export type FactoryReport = { factory: string; rows: Row[]; before: Result[]; after: Result[] };
+
+const git = (root: string, args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+
+const exists = (root: string, commit: string, path: string) => {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${commit}:${path}`], { cwd: root, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Decides whether the change from a base to a head is a meta-PR, and which factories it changes.
+ *
+ *  Args:
+ *    root: a checkout whose repository holds both refs.
+ *    base: the branch the PR merges into.
+ *    head: the PR's head.
+ *  Returns: not a meta-PR, with why, or the merge-base, the head commit and the factories to benchmark.
+ *  Raises: if either ref is unknown or they share no history, or a meta-PR adds a symbolic link or a submodule. */
+export function metaChange(root: string, base: string, head: string): Change {
+  const headSha = git(root, ["rev-parse", "--verify", `${head}^{commit}`]);
+  const mergeBase = git(root, ["merge-base", base, headSha]);
+  const files = git(root, ["diff", "--no-renames", "--name-only", mergeBase, headSha]).split("\n").filter(Boolean);
+  if (files.length === 0) return { meta: false, reason: "it changes no files" };
+  const outside = files.filter((file) => !file.startsWith("factories/"));
+  if (outside.length > 0) return { meta: false, reason: `it changes files outside factories/, such as ${outside[0]}` };
+  // A definition is read by run-issue.sh, which holds the API key, so a link could hand an agent any file on the
+  // runner, such as /proc/self/environ. Each --raw line is `:<old mode> <new mode> <old> <new> <status>\t<path>`.
+  for (const line of git(root, ["diff", "--no-renames", "--raw", mergeBase, headSha]).split("\n")) {
+    const [meta, path] = line.split("\t");
+    const mode = meta.split(" ")[1];
+    if (mode === "120000" || mode === "160000") {
+      throw new Error(`${path} is a ${mode === "120000" ? "symbolic link" : "submodule"}; a meta-PR may change only regular files`);
+    }
+  }
+  const changed = [...new Set(files.map((file) => file.split("/")).filter((parts) => parts.length > 2).map((parts) => parts[1]))].sort();
+  const factories: string[] = [];
+  const unbenched: string[] = [];
+  for (const name of changed) {
+    const before = exists(root, mergeBase, `factories/${name}`);
+    const after = exists(root, headSha, `factories/${name}`);
+    if (before && after) factories.push(name);
+    else if (after) unbenched.push(`factories/${name} is new, so there is no before to compare it with.`);
+    else unbenched.push(`factories/${name} is removed, so there is no after to benchmark.`);
+  }
+  return { meta: true, mergeBase, head: headSha, factories, unbenched };
+}
+
+const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
+
+/** Each scorer's scores, by run. */
+function scoresOf(results: Result[], scorer: string): Map<string, number> {
+  const scores = new Map<string, number>();
+  for (const r of results) {
+    for (const s of r.scores) if (s.scorer === scorer) scores.set(`${r.case} ${r.role}`, s.score);
+  }
+  return scores;
+}
+
+/** Compares two benchmark runs of one factory, scorer by scorer. A gated scorer regresses when its after mean is
+ *  outside its allowed bound, or when a run it scored before was not scored after: a stage that stopped running,
+ *  because an earlier stage failed or the budget ran out, would otherwise leave the mean looking no worse.
+ *
+ *  Args:
+ *    scorers: the scorers both runs were graded by.
+ *    before: the merge-base's results.
+ *    after: the head's results.
+ *  Returns: one row per scorer, in the scorers' order.
+ *  Raises: if a scorer's measure has no entry in RULES, so that a new measure cannot pass ungated by omission. */
+export function compare(scorers: Scorer[], before: Result[], after: Result[]): Row[] {
+  return scorers.map(({ name, measure }) => {
+    const rule = RULES[measure];
+    if (!rule) throw new Error(`no tolerance is stated for the measure ${measure} (scorer ${name})`);
+    const b = scoresOf(before, name);
+    const a = scoresOf(after, name);
+    const common = [...b.keys()].filter((key) => a.has(key));
+    const lost = [...b.keys()].filter((key) => !a.has(key));
+    const beforeMean = common.length ? mean(common.map((key) => b.get(key) as number)) : null;
+    const afterMean = common.length ? mean(common.map((key) => a.get(key) as number)) : null;
+    let allowed: Row["allowed"] = null;
+    if (rule.better && beforeMean !== null) {
+      allowed =
+        rule.better === "higher"
+          ? { op: ">=", value: beforeMean * (1 - rule.tolerance) }
+          : { op: "<=", value: beforeMean * (1 + rule.tolerance) };
+    }
+    const outside =
+      allowed !== null && afterMean !== null && (allowed.op === ">=" ? afterMean < allowed.value : afterMean > allowed.value);
+    return {
+      scorer: name,
+      measure,
+      before: beforeMean,
+      after: afterMean,
+      allowed,
+      compared: common.length,
+      lost,
+      regressed: rule.better !== null && (outside || lost.length > 0),
+    };
+  });
+}
+
+const short = (sha: string) => sha.slice(0, 7);
+// Three significant figures, so that a triage run's cost of a fraction of a cent and its bound do not round alike.
+const figures = (n: number) => String(Number(n.toPrecision(3)));
+const value = (n: number | null) => (n === null ? "-" : figures(n));
+
+/** Formats the gate's PR comment: per factory, a table with each scorer's before and after, then every run.
+ *
+ *  Args:
+ *    change: the meta-PR, from metaChange.
+ *    reports: one per benchmarked factory.
+ *  Returns: the comment's Markdown. Its first line marks it, so a later run edits it instead of adding another. */
+export function formatComment(change: Extract<Change, { meta: true }>, reports: FactoryReport[]): string {
+  const blocked = reports.some((r) => r.rows.some((row) => row.regressed));
+  const lines = [
+    "<!-- bench-gate -->",
+    `## Benchmark gate: ${blocked ? "blocked" : "passed"}`,
+    "",
+    `Each factory this PR changes was benchmarked before, at the merge-base \`${short(change.mergeBase)}\`, and after, at the head \`${short(change.head)}\`. Both were graded by the same scorers, the base branch's. A scorer's mean is taken over the runs both versions scored. It regresses when its after is outside the allowed bound, or when a run it scored before was not scored after. The tolerances are in \`platform/bench/gate.ts\`.`,
+  ];
+  for (const report of reports) {
+    const regressed = report.rows.filter((row) => row.regressed);
+    lines.push(
+      "",
+      `### factories/${report.factory}: ${regressed.length ? "blocked" : "passed"}`,
+      "",
+      "| Scorer | Before | After | Allowed | Runs | Verdict |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...report.rows.map((row) => {
+        const allowed = row.allowed ? `${row.allowed.op === ">=" ? "≥" : "≤"} ${figures(row.allowed.value)}` : "-";
+        const runs = row.lost.length ? `${row.compared}, ${row.lost.length} lost` : String(row.compared);
+        let verdict = row.compared === 0 && !row.regressed ? "no runs" : "ok";
+        if (!RULES[row.measure].better) verdict = "not gated";
+        if (row.regressed) verdict = "**regressed**";
+        return `| ${row.scorer} | ${value(row.before)} | ${value(row.after)} | ${allowed} | ${runs} | ${verdict} |`;
+      }),
+    );
+    const lost = report.rows.filter((row) => row.regressed && row.lost.length);
+    if (lost.length) {
+      lines.push("", ...lost.map((row) => `- ${row.scorer} scored these before but not after: ${row.lost.join(", ")}.`));
+    }
+    lines.push(
+      "",
+      "<details><summary>Every run</summary>",
+      "",
+      "Before:",
+      "",
+      "```",
+      formatSummary(report.before),
+      "```",
+      "",
+      "After:",
+      "",
+      "```",
+      formatSummary(report.after),
+      "```",
+      "",
+      "</details>",
+    );
+  }
+  if (change.factories.length === 0) lines.push("", "No factory definition changed, so nothing was benchmarked.");
+  if (change.unbenched.length) lines.push("", ...change.unbenched.map((note) => `- Not benchmarked: ${note}`));
+  return `${lines.join("\n")}\n`;
+}
+
+/** Runs the gate on a PR: classifies its change, benchmarks each changed factory before and after, and compares.
+ *
+ *  Args:
+ *    root: this checkout, which supplies the cases, the scorers and the repository holding both refs.
+ *    base: the branch the PR merges into.
+ *    head: the PR's head.
+ *    cases: the cases to replay.
+ *    maxUsd: the budget of each benchmark run.
+ *    run: the benchmark; a test passes a stand-in.
+ *  Returns: whether the PR is blocked, its comment (null for a PR that is not a meta-PR), and a one-line summary.
+ *  Raises: as metaChange, compare and the benchmark do. */
+export async function gate(
+  root: string,
+  base: string,
+  head: string,
+  cases: Case[],
+  maxUsd: number,
+  run: typeof bench = bench,
+): Promise<{ blocked: boolean; comment: string | null; summary: string }> {
+  const change = metaChange(root, base, head);
+  if (!change.meta) return { blocked: false, comment: null, summary: `not a meta-PR: ${change.reason}` };
+  const reports: FactoryReport[] = [];
+  for (const factory of change.factories) {
+    const scorers = readScorers(join(root, "factories", factory, "scorers"));
+    const before = await run(root, factory, change.mergeBase, cases, maxUsd);
+    const after = await run(root, factory, change.head, cases, maxUsd);
+    reports.push({ factory, rows: compare(scorers, before, after), before, after });
+  }
+  const regressed = reports.flatMap((r) => r.rows.filter((row) => row.regressed).map((row) => `factories/${r.factory} ${row.scorer}`));
+  return {
+    blocked: regressed.length > 0,
+    comment: formatComment(change, reports),
+    summary: regressed.length ? `blocked: ${regressed.join(", ")} regressed` : "passed",
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      out: { type: "string" },
+      classify: { type: "boolean" },
+      case: { type: "string" },
+      "max-usd": { type: "string", default: "10" },
+    },
+  });
+  const maxUsd = Number(values["max-usd"]);
+  if (positionals.length !== 2 || !(values.out || values.classify) || !(maxUsd > 0)) {
+    console.error("usage: pnpm bench-gate <base-ref> <head-ref> (--out <file> [--case <id>] [--max-usd <n>] | --classify)");
+    process.exit(2);
+  }
+  const root = process.cwd();
+  if (values.classify) {
+    const change = metaChange(root, positionals[0], positionals[1]);
+    console.log(`meta=${change.meta}`);
+    if (!change.meta) console.error(`bench-gate: not a meta-PR: ${change.reason}`);
+    process.exit(0);
+  }
+  const out = values.out as string;
+  const cases = readCases(join(root, "benchmark")).filter(
+    (c) => values.case === undefined || c.id === values.case || String(c.issue) === values.case,
+  );
+  try {
+    if (cases.length === 0) throw new Error(values.case ? `no benchmark case ${values.case}` : "no cases under benchmark/");
+    const result = await gate(root, positionals[0], positionals[1], cases, maxUsd);
+    writeFileSync(out, result.comment ?? "");
+    console.error(`bench-gate: ${result.summary}`);
+    process.exit(result.blocked ? 1 : 0);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    writeFileSync(out, `<!-- bench-gate -->\n## Benchmark gate: could not run\n\n${message}\n`);
+    console.error(`bench-gate: ${message}`);
+    process.exit(1);
+  }
+}

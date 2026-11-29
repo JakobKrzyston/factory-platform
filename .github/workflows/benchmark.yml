@@ -1,0 +1,119 @@
+# The benchmark gate on meta-pull requests (TL-23, platform/bench/gate.ts). A meta-PR changes only files under
+# factories/. The gate benchmarks each factory it changes at the PR's merge-base and at its head, posts the comparison
+# as a PR comment, and sets the `benchmark` commit status on the head, which main's green-checks ruleset requires. A
+# PR that is not a meta-PR gets a passing status at once.
+#
+# pull_request_target, not pull_request: the secrets live in the `factory` environment, which deploys from main only
+# (#33), and this event runs main's workflow on main's checkout. No PR code runs until the gate, from that checkout,
+# has found the PR changes nothing outside factories/. Then the code the benchmark runs at the head (run-issue.sh,
+# the gates, package.json) is the merge-base's, which was main's. The head's own files are definitions under
+# factories/, run by agents in the same sandbox as production runs.
+#
+# The status is posted by this job rather than being the job's own check, because a pull_request_target run's check
+# belongs to main's latest commit, not the PR's head, so it cannot satisfy a required check.
+name: Benchmark gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  # The comment. Not pull-requests: write, which is not needed to comment.
+  issues: write
+  statuses: write
+# A new push makes the running benchmark's result moot.
+concurrency:
+  group: bench-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    environment: factory
+    # Two benchmark runs per changed factory, each up to its --max-usd, one agent at a time.
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE: ${{ github.event.pull_request.base.ref }}
+      FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Mark the head pending
+        run: |
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=pending -f context=benchmark \
+            -f description="Checking whether this is a meta-PR" -f target_url="$RUN_URL" > /dev/null
+      - uses: actions/checkout@v5
+        with:
+          # The cases' base commits and merged PRs, and the PR's merge-base, are all in main's history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fetch the PR's head
+        run: |
+          git fetch --quiet origin "+refs/pull/$PR/head:refs/heads/bench-gate-head"
+          [[ $(git rev-parse bench-gate-head) == "$HEAD_SHA" ]]
+          # pnpm bench reads the default branch from origin/HEAD, which actions/checkout does not set.
+          git remote set-head origin "$BASE"
+      - name: Is it a meta-PR?
+        id: classify
+        run: |
+          pnpm exec tsx platform/bench/gate.ts "origin/$BASE" "$HEAD_SHA" --classify >> "$GITHUB_OUTPUT"
+          # Anyone can open a PR from a fork, and a benchmark spends the API key.
+          if grep -qx meta=true "$GITHUB_OUTPUT" && [[ $FROM_FORK == true ]]; then
+            echo "A meta-PR from a fork is not benchmarked. Push the branch to this repository." >&2
+            exit 1
+          fi
+
+      # As factory.yml's "Prepare the runner": the agents' sandbox and the tests scorer's need bubblewrap (#41).
+      - name: Prepare the runner
+        if: steps.classify.outputs.meta == 'true'
+        run: |
+          sudo apt-get update -q -o Acquire::Retries=5
+          sudo apt-get install -y -q --no-install-recommends -o Acquire::Retries=5 bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [[ -f /etc/apparmor.d/bwrap-userns-restrict ]]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          npm install -g @anthropic-ai/claude-code@2.1.322
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=pending -f context=benchmark \
+            -f description="Benchmarking before and after" -f target_url="$RUN_URL" > /dev/null
+      - name: Benchmark before and after
+        id: gate
+        if: steps.classify.outputs.meta == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: pnpm exec tsx platform/bench/gate.ts "origin/$BASE" "$HEAD_SHA" --out "$RUNNER_TEMP/comment.md" --max-usd 10
+      - name: Comment on the PR
+        if: always() && steps.gate.outcome != 'skipped'
+        run: |
+          [[ -s $RUNNER_TEMP/comment.md ]] || exit 0
+          # The gate's earlier comment on this PR, edited in place so a PR carries one.
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- bench-gate -->"))) | .id' | head -1)
+          if [[ -n $id ]]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          fi
+
+      - name: Set the status
+        if: always()
+        env:
+          META: ${{ steps.classify.outputs.meta }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          if [[ $OUTCOME == success && $META == false ]]; then
+            state=success description="Not a meta-PR: it changes files outside factories/, or none"
+          elif [[ $OUTCOME == success ]]; then
+            state=success description="No scorer regressed beyond its tolerance"
+          else
+            state=failure description="A scorer regressed, or the gate could not run: see the comment or the run"
+          fi
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context=benchmark \
+            -f description="$description" -f target_url="$RUN_URL" > /dev/null

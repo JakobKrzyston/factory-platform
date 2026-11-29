@@ -32,3 +32,35 @@ After each stage, while its row is fresh, the harness runs every scorer under th
 The `tests` scorer runs the case's `checks` line on the base with the patch implement handed off. It does that in a fresh clone in the system's temporary directory, with the base's dependencies installed before the patch is applied, inside the gate's sandbox, with only `PATH` and `HOME` in its environment. Inside the sandbox `pnpm` is a shell function: `pnpm <script>` runs the base's `package.json` script and `pnpm exec <bin>` runs `node_modules/.bin/<bin>`. pnpm itself is under the home directory the sandbox denies, and the patched `package.json` is agent-written. On this repository that adds two to four seconds per implement stage.
 
 A review reviews the patch the replay's implement stage made. With no implement stage before it, it reviews the case's merged `pr` from `base_sha` to the PR's head, found from the merge commit in the local repository. It takes the spec its spec stage wrote, or, with no spec stage, the issue. A review with neither an implement stage nor a `pr` is refused.
+
+## The gate on meta-PRs (TL-23)
+
+```sh
+pnpm bench-gate main my-branch --out comment.md               # every case, at most $10 per benchmark run
+pnpm bench-gate main my-branch --out comment.md --case 55     # one case, to try it cheaply
+pnpm bench-gate main my-branch --classify                     # prints meta=true or meta=false, and runs nothing
+```
+
+`gate.ts` decides whether the change from `main` to the branch is a meta-PR: every file changed since their merge-base is under `factories/`. For each factory the branch changes, and that exists on both sides, it runs `pnpm bench`'s harness twice, at the merge-base and at the branch's head, with this checkout's cases and scorers. It then compares each scorer's mean over the runs both versions scored, writes the PR comment to `--out`, and exits 1 if a scorer regressed. A branch that is not a meta-PR is not benchmarked, gets no comment, and exits 0. `.github/workflows/benchmark.yml` runs it on every PR and sets the `benchmark` status the merge gate requires.
+
+The rules are `RULES` in `gate.ts`, one per measure: a direction and a tolerance, as a fraction of the before mean.
+
+| Measure | Better | Tolerance | Allowed after, for a before of 0.8 |
+| --- | --- | --- | --- |
+| `tests` | higher | 0 | ≥ 0.8 |
+| `scope` | higher | 0.1 | ≥ 0.72 |
+| `cost` | lower | 0.25 | ≤ 1 |
+| `findings` | not gated | - | - |
+
+A gated scorer also regresses when a run it scored before, a case and role, has no score after: a stage that stopped running would otherwise drop out of the mean. A measure with no rule is refused, so a new measure cannot pass ungated by being left out.
+
+The comment, for a head that failed one case's checks:
+
+| Scorer | Before | After | Allowed | Runs | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| cost | 0.2 | 0.2 | ≤ 0.25 | 2 | ok |
+| findings | 1 | 1 | - | 1 | not gated |
+| scope | 1 | 1 | ≥ 0.9 | 1 | ok |
+| tests | 1 | 0 | ≥ 1 | 1 | **regressed** |
+
+Below the table, each side's `pnpm bench` summary is in a collapsed section.

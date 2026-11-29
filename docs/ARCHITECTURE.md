@@ -113,7 +113,7 @@ The factory acts on GitHub as its own GitHub App, never as the owner and never t
 Two rulesets on `main`, kept as JSON in `.github/rulesets/` and applied with `pnpm merge-gate`:
 
 - **main: human merges** restricts updates, deletion and force pushes, and requires one approving review that is dismissed by later pushes and must come after the last push. Only the admin role bypasses it, and only through a pull request. The update restriction is what stops the App merging even after a human approves; the review rule is what stops anyone merging factory work unreviewed. The owner's bypass is how the owner merges their own PRs, since nobody else can review them.
-- **main: green checks** requires the `checks` job from `.github/workflows/ci.yml`, pinned to the GitHub Actions app so nothing else can report it. Nobody bypasses it.
+- **main: green checks** requires the `checks` job from `.github/workflows/ci.yml` and the `benchmark` status the benchmark gate sets (TL-23), both pinned to the GitHub Actions app so nothing else can report them. Nobody bypasses it.
 
 Two rulesets, because bypass is per ruleset: one ruleset would let the owner skip checks along with review. `pnpm check-merge-gate` proves the gate from the App's side by opening a PR, trying to approve and merge it, and expecting both to be refused.
 
@@ -181,7 +181,7 @@ Each scorer is `factories/<name>/scorers/<scorer>/scorer.md`: one setting, `meas
 
 The dashboard shows the scores in a section after the production charts: per factory, a row per factory version benchmarked with each scorer's mean, and every score with its reason underneath (`platform/dashboard/README.md`).
 
-Tested by: TL-16 (`docs/notes/16-scorers.md`), then TL-24, which merges a meta-PR only if no scorer regressed.
+Tested by: TL-16 (`docs/notes/16-scorers.md`), then TL-23, which merges a meta-PR only if no scorer regressed.
 
 ### Factories are directories (TL-17)
 
@@ -262,6 +262,19 @@ Tested by: `platform/proposals/proposals.test.ts`, `platform/agents/agent.test.t
 The meta-agent reads the run log, picks the worst metric and opens a PR against `factories/`. Branch rules and the validator stop it touching `platform/`. The benchmark gate (TL-23) must pass before a human sees the PR.
 
 Tested by: TL-22, TL-23.
+
+### A meta-PR merges only if no scorer regressed (TL-23)
+
+A meta-PR is a PR whose every changed file, from its merge-base to its head, is under `factories/`. That is what the meta-agent may produce (TL-22), and a person's prompt or model change is the same kind of change. `.github/workflows/benchmark.yml` runs on every PR. For a meta-PR it runs `pnpm bench-gate` (`platform/bench/gate.ts`), which benchmarks each factory the PR changes twice, at the merge-base and at the head, posts the comparison as one PR comment, and sets the `benchmark` commit status. Any other PR gets a passing status at once. The status is required on `main`.
+
+- **Before is the merge-base, not `main`'s tip.** The two refs then differ only by the PR, so a scorer that moved moved because of it.
+- **Main grades, the PR is graded.** The job checks out `main`, so the cases, the scorers and the gate's tolerances are `main`'s, as `pnpm bench` already reads the scorers from its checkout (TL-16). The tolerances are in `gate.ts`, not in a scorer's file: a meta-PR may change anything under `factories/`, and must not be able to loosen its own gate.
+- **The comparison is per scorer, over the runs both versions scored.** Each gated measure has a direction and a tolerance, as a fraction of the before mean: `tests` may not drop at all, `scope` by a tenth, and `cost` may rise by a quarter. `findings` is shown but not gated, because fewer is better on an implemented diff and worse on a review-only case. A run, a case and role, that a scorer scored before and not after is a regression in its own right. Without that rule a head whose spec stage fails would lose its implement runs, and with them every failing `tests` score.
+- **Secrets, and no PR code until the gate says so.** The API key and the run log's `DATABASE_URL` are in the `factory` environment, which deploys from `main` only (#33), so the workflow is `pull_request_target`: `main`'s workflow on `main`'s checkout. The gate classifies the PR first, from that checkout. Only a meta-PR is benchmarked, and the head of a meta-PR runs the merge-base's `run-issue.sh`, gates and dependencies, which were `main`'s. The only new input is definitions, which agents read inside the same sandbox as in production. A definition that is a symbolic link or a submodule is refused, since `run-issue.sh` reads definitions with the API key in its environment and a link could point at `/proc/self/environ`. A meta-PR from a fork is refused, since a benchmark spends the API key.
+- **A status, not a check.** A `pull_request_target` run's check belongs to `main`'s latest commit, so it cannot satisfy a required check on the PR's head. The job posts the `benchmark` status on the head itself, with `GITHUB_TOKEN`. The factory App has no Commit statuses permission (TL-10), so it cannot post one.
+- **New and removed factories are not benchmarked.** There is nothing to compare them with, and the comment says so.
+
+Tested by: TL-23 (`docs/notes/23-benchmark-gate.md`).
 
 ### Throughline keeps the roadmap (TL-1 to TL-3)
 

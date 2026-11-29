@@ -1,0 +1,179 @@
+/** Tests the benchmark gate (TL-23): which PRs are meta-PRs, how scorers are compared, and that a seeded
+ *  regression blocks the PR. Run: pnpm test */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+
+import { MEASURES, readScorers } from "../scorers/scorers";
+import type { Result } from "./bench";
+import { RULES, compare, gate, metaChange } from "./gate";
+
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+/** A repository whose main holds a code factory with four scorers and a platform file. */
+function repo(): string {
+  const root = mkdtempSync(join(tmpdir(), "bench-gate-"));
+  sh(root, "init", "--quiet", "--initial-branch=main");
+  const files: Record<string, string> = {
+    "platform/x.ts": "export {};\n",
+    "factories/README.md": "Factories.\n",
+    "factories/code/agents/implement/agent.md": "Implement.\n",
+    ...Object.fromEntries(
+      ["cost", "findings", "scope", "tests"].map((m) => [`factories/code/scorers/${m}/scorer.md`, `---\nmeasure: ${m}\n---\nWhat ${m} means.\n`]),
+    ),
+  };
+  for (const [path, text] of Object.entries(files)) write(root, path, text);
+  commit(root, "main");
+  return root;
+}
+
+function write(root: string, path: string, text: string) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+function commit(root: string, message: string) {
+  sh(root, "add", "-A");
+  sh(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", message);
+}
+
+/** A branch off main with these files changed. */
+function branch(root: string, name: string, files: Record<string, string>) {
+  sh(root, "switch", "--quiet", "-c", name, "main");
+  for (const [path, text] of Object.entries(files)) write(root, path, text);
+  commit(root, name);
+  sh(root, "switch", "--quiet", "main");
+}
+
+/** One case's implement and review stages, with the scores bench would give them. */
+function results(tests: number, cost: number, findings = 1): Result[] {
+  const run = (role: string, scores: Result["scores"]): Result => ({
+    case: "52-stage-labels-test",
+    role,
+    outcome: "done",
+    checks_passed: null,
+    cost_usd: cost,
+    wall_seconds: 10,
+    scores,
+  });
+  return [
+    run("implement", [
+      { scorer: "cost", score: cost, reason: "" },
+      { scorer: "tests", score: tests, reason: "" },
+      { scorer: "scope", score: 1, reason: "" },
+    ]),
+    run("review", [
+      { scorer: "cost", score: cost, reason: "" },
+      { scorer: "findings", score: findings, reason: "" },
+    ]),
+  ];
+}
+
+const SCORERS = [
+  { name: "cost", measure: "cost" },
+  { name: "findings", measure: "findings" },
+  { name: "scope", measure: "scope" },
+  { name: "tests", measure: "tests" },
+];
+
+test("every measure has a stated tolerance, and a measure without one is refused rather than passed", () => {
+  assert.deepEqual(Object.keys(RULES).sort(), Object.keys(MEASURES).sort());
+  assert.throws(() => compare([{ name: "judge", measure: "judge" }], [], []), /no tolerance is stated for the measure judge/);
+});
+
+test("a PR is a meta-PR only when every file it changes is under factories/, and only factories present before and after are benchmarked", () => {
+  const root = repo();
+  branch(root, "prompt", { "factories/code/agents/implement/agent.md": "Implement better.\n" });
+  branch(root, "mixed", { "factories/code/agents/implement/agent.md": "Implement better.\n", "platform/x.ts": "export const x = 1;\n" });
+  branch(root, "readme", { "factories/README.md": "More.\n" });
+  branch(root, "split", { "factories/code/agents/implement/agent.md": "Less.\n", "factories/ops/agents/a/agent.md": "Ops.\n" });
+
+  const prompt = metaChange(root, "main", "prompt");
+  assert.ok(prompt.meta);
+  assert.deepEqual([prompt.factories, prompt.unbenched, prompt.mergeBase], [["code"], [], sh(root, "rev-parse", "main")]);
+  assert.deepEqual(metaChange(root, "main", "mixed"), { meta: false, reason: "it changes files outside factories/, such as platform/x.ts" });
+  assert.deepEqual(metaChange(root, "main", "main"), { meta: false, reason: "it changes no files" });
+  const readme = metaChange(root, "main", "readme");
+  assert.ok(readme.meta && readme.factories.length === 0);
+  const split = metaChange(root, "main", "split");
+  assert.ok(split.meta);
+  assert.deepEqual([split.factories, split.unbenched], [["code"], ["factories/ops is new, so there is no before to compare it with."]]);
+
+  // A link would let run-issue.sh read any file on the runner as a definition, so it is refused, not passed.
+  sh(root, "switch", "--quiet", "-c", "link", "main");
+  rmSync(join(root, "factories/code/agents/implement/agent.md"));
+  symlinkSync("/proc/self/environ", join(root, "factories/code/agents/implement/agent.md"));
+  commit(root, "link");
+  sh(root, "switch", "--quiet", "main");
+  assert.throws(() => metaChange(root, "main", "link"), /agent\.md is a symbolic link; a meta-PR may change only regular files/);
+
+  // Main moving on after the branch does not make the branch look like it changes main's new files.
+  write(root, "platform/y.ts", "export {};\n");
+  commit(root, "main moves on");
+  const later = metaChange(root, "main", "prompt");
+  assert.ok(later.meta);
+  assert.deepEqual(later.factories, ["code"]);
+});
+
+test("compare passes an unchanged factory and a cost rise within tolerance, and never gates findings", () => {
+  const same = compare(SCORERS, results(1, 0.2), results(1, 0.2));
+  assert.ok(same.every((row) => !row.regressed));
+  const cheaperFewerFindings = compare(SCORERS, results(1, 0.2), results(1, 0.24, 7));
+  assert.ok(cheaperFewerFindings.every((row) => !row.regressed));
+  const findings = cheaperFewerFindings.find((row) => row.scorer === "findings");
+  assert.deepEqual([findings?.before, findings?.after, findings?.allowed], [1, 7, null]);
+  const costly = compare(SCORERS, results(1, 0.2), results(1, 0.26)).find((row) => row.scorer === "cost");
+  assert.equal(costly?.regressed, true);
+  assert.deepEqual(costly?.allowed, { op: "<=", value: 0.2 * 1.25 });
+});
+
+test("a stage scored before and not after regresses its scorers, even though the mean of what is left did not move", () => {
+  // The head's implement stage never ran, so only its review is left.
+  const rows = compare(SCORERS, results(1, 0.2), results(1, 0.2).slice(1));
+  const tests = rows.find((row) => row.scorer === "tests");
+  assert.deepEqual([tests?.compared, tests?.lost, tests?.regressed], [0, ["52-stage-labels-test implement"], true]);
+  const cost = rows.find((row) => row.scorer === "cost");
+  assert.deepEqual([cost?.before, cost?.after, cost?.regressed], [0.2, 0.2, true]);
+});
+
+test("a seeded regression is blocked by the gate: a meta-PR whose head fails a case's checks that passed before", async () => {
+  const root = repo();
+  branch(root, "worse-prompt", { "factories/code/agents/implement/agent.md": "Skip the tests.\n" });
+  const mergeBase = sh(root, "rev-parse", "main");
+  const head = sh(root, "rev-parse", "worse-prompt");
+  const benched: string[] = [];
+  const seeded = async (_root: string, factory: string, ref: string) => {
+    benched.push(`${factory} ${ref}`);
+    return ref === mergeBase ? results(1, 0.2) : results(0, 0.2);
+  };
+
+  const result = await gate(root, "main", "worse-prompt", [], 10, seeded);
+  assert.deepEqual(benched, [`code ${mergeBase}`, `code ${head}`]);
+  assert.equal(result.blocked, true);
+  assert.equal(result.summary, "blocked: factories/code tests regressed");
+  const comment = result.comment ?? "";
+  assert.match(comment, /^<!-- bench-gate -->\n## Benchmark gate: blocked\n/);
+  assert.ok(comment.includes(`merge-base \`${mergeBase.slice(0, 7)}\``));
+  assert.ok(comment.includes("| Scorer | Before | After | Allowed | Runs | Verdict |"));
+  assert.ok(comment.includes("| tests | 1 | 0 | ≥ 1 | 1 | **regressed** |"));
+  assert.ok(comment.includes("| cost | 0.2 | 0.2 | ≤ 0.25 | 2 | ok |"));
+  assert.ok(comment.includes("| findings | 1 | 1 | - | 1 | not gated |"));
+
+  // The same PR without the regression passes, and the scorers it is graded by are main's, read from the checkout.
+  const passed = await gate(root, "main", "worse-prompt", [], 10, async () => results(1, 0.2));
+  assert.deepEqual([passed.blocked, passed.summary], [false, "passed"]);
+  assert.match(passed.comment ?? "", /## Benchmark gate: passed/);
+  assert.deepEqual(readScorers(join(root, "factories/code/scorers")), SCORERS);
+});
+
+test("the gate benchmarks nothing and comments nothing on a PR that is not a meta-PR", async () => {
+  const root = repo();
+  branch(root, "mixed", { "factories/code/agents/implement/agent.md": "Implement better.\n", "platform/x.ts": "export const x = 1;\n" });
+  const result = await gate(root, "main", "mixed", [], 10, async () => {
+    throw new Error("benchmarked a PR that is not a meta-PR");
+  });
+  assert.deepEqual(result, { blocked: false, comment: null, summary: "not a meta-PR: it changes files outside factories/, such as platform/x.ts" });
+});
