@@ -20,6 +20,18 @@ factories/<name>/
 
 `pnpm validate-factory factories/<name>` checks a whole factory before it merges (TL-20, `platform/factory/validate.ts`). It runs what the readers refuse, and also checks that every `agent.md` and `scorer.md` parses, that a `pull-request` agent's factory has `skills/pr-description/`, that every folder under `scorers/` holds a `scorer.md` naming a measure that exists, that every file is Markdown or YAML, and that no line looks like a secret. It prints each problem with its file and exits 1. CI runs it on every factory in every pull request, and `pnpm test` runs it too, so the stop hook refuses a broken factory as well.
 
+## Splitting a factory
+
+`pnpm split-factory <from> <to> --agents a,b [--scorers x,y]` moves the named agents, the triggers that call them and the listed scorers out of `factories/<from>/` into a new `factories/<to>/` (TL-21, `platform/factory/split.ts`). `<to>` copies `repositories` and the shared `skills/`; the other scorers stay in `<from>`.
+
+- The moved agents must be a contiguous run at the **start** or the **end** of `<from>`'s chain, and not the whole chain. Any other selection is refused, naming the cut.
+- The half that holds the old entry trigger keeps the old entry label and foreman, and its last trigger's `next` becomes `factory:in-review`. The other half starts on a new entry label, `factory:<to>` (or `factory:<from>` when the start of the chain moved), and its foreman is that entry trigger's agent.
+- A `rework` edge that crosses the cut is refused, and so is a new entry label that another factory serving the same repository already uses.
+- A schedule trigger goes with the label trigger it names, and is rewritten if that label was renamed.
+- Both results are validated before anything is written; if either fails, nothing changes.
+- There is no automatic handoff between the two factories: a person starts the second by adding its entry label, so every chain still ends with a human. `pnpm queue setup` creates the new label on GitHub.
+- The run log is not touched, so run rows keep the factory name they were written with.
+
 ## The YAML files
 
 `factory.yaml` and `trigger.yaml` are plain `key: value` lines. A value may be double-quoted, a list is written `[a, b]`, and a line starting with `#` is a comment. Nothing else (no nesting, no multi-line values), so a YAML 1.2 parser reads them the same way as the platform's reader. Quote a value YAML would read as a number, such as the colour `"5319E7"`.
