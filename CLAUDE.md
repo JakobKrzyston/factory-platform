@@ -30,6 +30,14 @@ It is a public portfolio project. Every decision must be explainable in an inter
 - Prefer small, readable files over clever abstractions. The repo owner must be able to explain every part.
 - When `docs/roadmap.ts` changes, run `npx tsx scripts/render-plan.ts` and commit `docs/PLAN.md` with it.
 
+### Owner-only checks in an issue
+
+Put checks only the owner can run in a `## After merge (owner)` section, after `## Acceptance`, as `- [ ]` items. `scripts/create-issues.ts` writes it from a requirement's `afterMerge` list.
+
+- Belongs there: benchmark runs, live-run numbers, and anything needing a key, paid calls or a person.
+- Does not belong there: anything the PR can build or test. Those stay under `## Acceptance`.
+- The factory never builds this section and the PR is not judged by it. Triage still asks when an item under `## Acceptance` needs something the factory cannot do.
+
 ## Stack
 
 Node 22 and TypeScript for platform code and scripts; shell for the first run script; GitHub Actions for the queue; Claude Code as the agent harness; SQLite locally and Neon Postgres in the cloud for the run log. Package manager: pnpm. Exact choices are settled stage by stage and recorded in `docs/ARCHITECTURE.md`.

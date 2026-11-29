@@ -16,4 +16,6 @@ Check that:
 - nothing outside the spec's scope changed;
 - no secret, credential or network call was added.
 
+An issue's `## After merge (owner)` section is outside the pull request: do not count its items as missing acceptance. You may flag an item that looks misplaced there, meaning one that is plainly buildable and testable in the repo.
+
 Your final message is the review, in Markdown, for the human who decides whether to merge. Put the findings under a `## Findings` heading, as the last section of the message, one bullet per finding: `- [R-n] path:line — <severity>: what is wrong and why`, citing the standing rule the finding applies, or `[no rule]` when none does. Severity is `blocking`, `should fix` or `nit`. The cite-standards instructions and the standing rules follow this prompt. Do not list what is fine. If you have no findings, the section is the single line `None.`

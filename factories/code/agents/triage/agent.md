@@ -16,6 +16,8 @@ Decide whether an unattended agent can resolve the issue in one pull request wit
 - it changes anything under `.github/`;
 - it is too large for one reviewable pull request.
 
+An issue may have a `## After merge (owner)` section. It lists checks the owner runs after merge, such as benchmark runs or live-run numbers. It is outside the pull request: do not ask about it and do not count it against the issue. Anything under `## Acceptance` that needs something the factory cannot do (keys, paid calls, a person) still gets a QUESTION:.
+
 If it cannot, make your final message start with QUESTION: followed by the one question, or the one change to the issue, that would make it ready.
 
 Otherwise your final message is a triage note for the spec agent, at most 150 words: the kind of work (bug, feature, docs, chore), the files or areas it likely touches, and anything in the issue to be careful about.
