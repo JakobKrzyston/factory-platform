@@ -13,6 +13,8 @@
 #                 draft PR and prints its URL
 #   review        the spec and the PR's diff only, in a clean checkout of the PR's head;
 #                 posts the review on the PR and prints the PR's URL
+#   issues        the issue and its comments, a read-only checkout; files each proposal in
+#                 the answer as an issue labelled factory:proposed and prints the URLs
 #
 # The agent works in a fresh clone and can only read and write that clone and run
 # sandboxed shell commands; it cannot reach GitHub. For pull-request, a stop hook refuses
@@ -350,6 +352,9 @@ elif [[ $CONTRACT == spec ]]; then
   # A spec carries one verification command or a reason it has none (#88); the hook only parses it.
   HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/gates/spec-hook.ts \"$RUN_DIR/gates.jsonl\"" \
     '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
+elif [[ $CONTRACT == issues ]]; then
+  HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/proposals/proposals.ts proposals-hook \"$RUN_DIR/gates.jsonl\"" \
+    '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
 fi
 source "$ROOT/scripts/agent-settings.sh"
 agent_settings "$CONTRACT" "$KEY_DIR" "$GIT_PARENT" "$HOOKS" > "$RUN_DIR/settings.json"
@@ -538,6 +543,52 @@ if [[ $CONTRACT == spec ]]; then
     exit 1
   fi
   printf '%s\n\n%s\n' "$SPEC_MARKER" "$SUMMARY"
+  OUTCOME=done
+  exit 0
+fi
+
+if [[ $CONTRACT == issues ]]; then
+  # The stop hook gave the agent its chances; this is the check that decides. Nothing is filed from an answer with
+  # problems. The agent's text is untrusted input to whoever reads the new issues, as any issue body is.
+  printf '%s\n' "$SUMMARY" > "$RUN_DIR/proposals.md"
+  if ! (cd "$ROOT" && node_modules/.bin/tsx platform/proposals/proposals.ts check "$RUN_DIR/proposals.md" 2>"$RUN_DIR/check-proposals.txt"); then
+    echo "run $RUN_ID: the proposals have problems, so nothing was filed; see $RUN_DIR/check-proposals.txt" >&2
+    cat "$RUN_DIR/check-proposals.txt" >&2
+    exit 1
+  fi
+  PROPOSALS=$(cd "$ROOT" && node_modules/.bin/tsx platform/proposals/proposals.ts json "$RUN_DIR/proposals.md")
+  PROPOSAL_COUNT=$(jq length <<<"$PROPOSALS")
+  FILED=0
+  # A replay writes nothing to GitHub: it stops at the file.
+  if [[ -n $REPLAY ]]; then
+    jq --argjson proposals "$PROPOSAL_COUNT" '. + {proposals: $proposals, proposals_filed: 0}' "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" \
+      && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
+    echo "$RUN_DIR/proposals.md"
+    OUTCOME=done
+    exit 0
+  fi
+  if [[ $PROPOSAL_COUNT -eq 0 ]]; then
+    echo "No proposals."
+  else
+    # Pull requests are in this listing too; they are not issues.
+    OPEN_TITLES=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[] | select(has("pull_request") | not) | .title' \
+      | jq -R . | jq -s .)
+    while IFS= read -r PROPOSAL; do
+      PROPOSAL_TITLE=$(jq -r .title <<<"$PROPOSAL")
+      if [[ $(jq --arg title "$PROPOSAL_TITLE" 'index($title) != null' <<<"$OPEN_TITLES") == true ]]; then
+        echo "skipped (already open): $PROPOSAL_TITLE"
+        continue
+      fi
+      # Title and body go to gh as JSON on stdin, never on its command line. The label is factory:proposed and
+      # nothing here adds factory:ready: a person decides what the factory works on.
+      jq --arg factory "$FACTORY" --arg agent "$ROLE" --arg run "$RUN_ID" --arg issue "$ISSUE_URL" \
+        '{title, labels: ["factory:proposed"], body: (.body + "\n\n---\n\nProposed by the `" + $factory + "` factory'"'"'s `" + $agent + "` agent, run `" + $run + "`, started from " + $issue + ".\n\nAdd `factory:ready` to queue this for the factory.")}' \
+        <<<"$PROPOSAL" | gh api "repos/$REPO/issues" --input - --jq .html_url
+      FILED=$((FILED + 1))
+    done < <(jq -c '.[]' <<<"$PROPOSALS")
+  fi
+  jq --argjson proposals "$PROPOSAL_COUNT" --argjson filed "$FILED" '. + {proposals: $proposals, proposals_filed: $filed}' "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" \
+    && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
   OUTCOME=done
   exit 0
 fi

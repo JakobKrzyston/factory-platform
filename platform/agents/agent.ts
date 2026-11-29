@@ -16,8 +16,10 @@ export const TOOLS = ["Bash", "Edit", "Read", "Write"] as const;
  *    note          the issue and its comments; prints the answer, which the queue posts on the issue
  *    spec          as note, with the answer headed by the spec marker a review contract finds it by
  *    pull-request  as note, with the checks and description gate; opens a draft PR
- *    review        the latest spec and the PR's diff only; citation gate; comments on the PR */
-export const CONTRACTS = ["note", "spec", "pull-request", "review"] as const;
+ *    review        the latest spec and the PR's diff only; citation gate; comments on the PR
+ *    issues        as note, with a read-only checkout (no Edit or Write); proposals gate; each proposal is filed as an
+ *                  issue labelled factory:proposed, which a person may queue */
+export const CONTRACTS = ["note", "spec", "pull-request", "review", "issues"] as const;
 
 /** One agent's settings and prompt. */
 export type Agent = {
@@ -36,7 +38,7 @@ export type Agent = {
  *    text: the file's contents.
  *  Returns: the agent's settings and its prompt, the text after the closing fence.
  *  Raises: if the fences are missing, a setting is missing, unknown or invalid, the contract is not in
- *  CONTRACTS, a tool is not in TOOLS, Read is not among the tools, or the prompt is empty. */
+ *  CONTRACTS, a tool is not in TOOLS, Read is not among the tools, an issues agent has Edit or Write, or the prompt is empty. */
 export function parseAgent(text: string): Agent {
   const match = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!match) throw new Error("agent.md must start with settings between --- lines");
@@ -73,6 +75,8 @@ export function parseAgent(text: string): Agent {
   if (unconfined.length > 0) throw new Error(`tools must be among ${TOOLS.join(", ")}; got ${unconfined.join(", ")}`);
   // Every agent is handed a clone to read, and run-issue.sh's allowed-tools list starts from Read.
   if (!tools.includes("Read")) throw new Error("tools must include Read");
+  // An issues agent only reads: what it proposes is filed by run-issue.sh, not written by the agent.
+  if (contract === "issues" && tools.some((tool) => tool === "Edit" || tool === "Write")) throw new Error("an issues agent may not have Edit or Write");
   const prompt = match[2].trim();
   if (!prompt) throw new Error("the prompt after the settings is empty");
 
@@ -87,7 +91,7 @@ export function parseAgent(text: string): Agent {
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [path] = process.argv.slice(2);
   if (!path) {
     console.error("usage: agent.ts <agent.md>");

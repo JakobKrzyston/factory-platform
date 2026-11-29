@@ -243,6 +243,20 @@ Not yet: acting on the lines (filing issues, feeding the meta-factory) is TL-22'
 
 Tested by: `docs/notes/87-distress.md`.
 
+### Agents propose issues; a person queues them (the `issues` contract)
+
+Every piece of work used to enter the factory because a person wrote an issue and added `factory:ready`, so intake was the person's bottleneck and cleanup nobody wrote down never happened. The fifth contract, `issues`, lets an agent's answer be up to `MAX_PROPOSALS` (3) proposed issues. The answer ends with one `## Proposed issues` section, either `None.` or one `### <title>` heading per proposal with a body that has a `**Acceptance**` line and `- [ ]` items. `platform/proposals/proposals.ts` parses it and gates the agent as its Stop hook; `scripts/run-issue.sh` checks it again after the run and files nothing if it still has problems.
+
+- **A proposal is an issue, labelled `factory:proposed`, not work.** `factory:proposed` starts no agent and is no trigger label. A person reads the issue and decides by adding `factory:ready`. The App never adds `factory:ready` itself and no code path does: the sentence "Add `factory:ready` to queue this for the factory." is in the issue's footer, as text for the person.
+- **`MAX_PROPOSALS` is in platform code**, as `MAX_REWORK` is, so a definition cannot raise it.
+- **The agent's text is untrusted input** to whoever reads the new issue, as any issue body is. Acting on it is safe because the factory's confinement is, not because the text is checked. Title and body reach `gh` as JSON on stdin, never on a command line.
+- **The agent only reads.** An `issues` agent may not have `Edit` or `Write`; `parseAgent` refuses the definition. Filing is the script's, with the App's token, never the agent's.
+- **Filing is idempotent by title.** A proposal whose exact title an open issue already has is skipped, so a loop that runs again does not pile up copies. A replay writes `proposals.md` to the run directory and publishes nothing.
+
+Filing needs the App's token to have issues write; `.github/` is unchanged by this decision. No factory uses the contract yet.
+
+Tested by: `platform/proposals/proposals.test.ts`, `platform/agents/agent.test.ts`, `platform/factory/validate.test.ts` and the replay in `platform/bench/bench.test.ts`.
+
 ### The meta-factory edits only definitions (TL-22)
 
 The meta-agent reads the run log, picks the worst metric and opens a PR against `factories/`. Branch rules and the validator stop it touching `platform/`. The benchmark gate (TL-23) must pass before a human sees the PR.
