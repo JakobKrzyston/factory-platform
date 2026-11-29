@@ -63,8 +63,11 @@ if [[ -f $ROOT/.env.local ]]; then
 fi
 
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-RUN_ID=$STAMP-${REPO//\//-}-$NUMBER
-RUN_DIR=$ROOT/.runlog/runs/$RUN_ID
+# The stamp is unique only to the second, so mktemp's random suffix, created
+# atomically, keeps two runs of one issue that start in the same second apart (#110).
+mkdir -p "$ROOT/.runlog/runs"
+RUN_DIR=$(mktemp -d "$ROOT/.runlog/runs/$STAMP-${REPO//\//-}-$NUMBER-XXXXXX")
+RUN_ID=${RUN_DIR##*/}
 RUN_LOG_ID=${RUN_LOG_ID:-$(node -p 'crypto.randomUUID()')}
 # DATABASE_URL, from .env.local or the caller, is passed to the writer only, never to the agent.
 runlog() { (cd "$ROOT" && DATABASE_URL=${DATABASE_URL:-} node_modules/.bin/tsx platform/runlog/runlog.ts "$@"); }
@@ -167,7 +170,6 @@ WORKDIR=$CLONE_PARENT/repo
 GIT_DIR_OUTSIDE=$GIT_PARENT/git
 repo_git() { git -C "$WORKDIR" --git-dir="$GIT_DIR_OUTSIDE" --work-tree="$WORKDIR" "$@"; }
 BRANCH=factory/issue-$NUMBER-$STAMP
-mkdir -p "$RUN_DIR"
 
 # A replay fetches only the base and its history: the repository's later commits
 # hold the PR that closed the issue, which the agent could read with git.

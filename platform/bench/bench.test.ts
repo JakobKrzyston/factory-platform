@@ -208,6 +208,8 @@ test(
     write("gh", `#!/usr/bin/env bash\necho "gh $*" >> "${calls}"\nexit 1\n`);
     write("git", `#!/usr/bin/env bash\necho "git $*" >> "${calls}"\nexec "${sh(work, "which", "git")}" "$@"\n`);
     write("claude", FAKE_CLAUDE);
+    // Every run starts in the same second, so the four run directories counted below must not depend on timing (#110).
+    write("date", `#!/usr/bin/env bash\nif [[ \${2:-} == +%Y%m%dT%H%M%SZ ]]; then echo 20261128T000000Z; else exec "${sh(work, "which", "date")}" "$@"; fi\n`);
 
     const replay = (agent: string, patch: string, extra: Record<string, string> = {}, fakeSpec = "", specBody = "Write replayed.txt.") => {
       writeFileSync(join(bin, "spec.md"), fakeSpec);
