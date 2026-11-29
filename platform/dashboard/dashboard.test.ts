@@ -242,18 +242,57 @@ test("distress: the 50 newest production lines in one table, benchmark lines in 
   const distress = await readDistress(db);
   await db.close();
   assert.equal(distress.length, 53);
+  // No decision rows: every line is unsorted.
+  assert.ok(distress.every((d) => d.area === "unsorted"));
 
   const html = renderDashboard(weeklyMetrics([]), new Date(), [], [], distress);
   assert.match(html, /<h2>Distress<\/h2>/);
-  const [production, benchmark] = html.split("<details>");
-  const section = production.slice(production.indexOf("<h2>Distress</h2>"));
-  // 52 production lines, 50 shown: the newest run's two lines first, then the older run's by seq, whose last two (49 and 50) are cut.
-  assert.equal(section.match(/<tr><td>2026/g)?.length, 50);
+  const bench = html.indexOf('<details class="benchmark">');
+  const section = html.slice(html.indexOf("<h2>Distress</h2>"), bench);
+  // All 52 production lines are listed, none hidden: the newest run's two lines first, then the older run's by seq.
+  assert.equal(section.match(/<tr><td>2026-11-1/g)?.length, 52);
+  assert.match(section, /<summary>unsorted \(52\)<\/summary>/);
   assert.match(section, /<td>2026-11-11<\/td><td>code<\/td><td>review<\/td><td>#1<\/td><td>newer, first<\/td><\/tr><tr><td>2026-11-11<\/td>[\s\S]*newer, second/);
-  assert.doesNotMatch(section, /from the benchmark|filler 49|filler 50|<script>/);
+  assert.match(section, /filler 50/);
+  assert.doesNotMatch(section, /from the benchmark|<script>/);
+  const benchmark = html.slice(bench);
   assert.match(benchmark, /<summary>Benchmark runs \(1\)<\/summary>[\s\S]*from the benchmark/);
   assert.doesNotMatch(benchmark, /newer, first/);
   assert.match(section, /oldest &lt;script&gt;/);
+});
+
+test("distress: a count per area per week, each area's lines underneath, unplaced lines under unsorted", async () => {
+  const db = await logWith([
+    { id: "a", started_at: "2026-11-10T00:00:00Z" },
+    { id: "b", started_at: "2026-11-17T00:00:00Z" },
+    { id: "c", started_at: "2026-11-18T00:00:00Z", benchmark: true },
+  ]);
+  const line = (run: string, seq: number, text: string, answer?: string) =>
+    db.query("INSERT INTO distress (run_id, seq, text) VALUES (?, ?, ?)", [run, seq, text]).then(() =>
+      answer
+        ? db.query(
+            "INSERT INTO decisions (run_id, seq, model, question, answer, latency_ms) VALUES (?, ?, 'm', 'area', ?, 1)",
+            [run, seq, answer],
+          )
+        : undefined,
+    );
+  await line("a", 1, "heredoc refused", "dontask");
+  await line("a", 2, "sed refused", "dontask");
+  await line("a", 3, "<b>unsure</b>", "unsorted");
+  await line("b", 1, "no decision yet");
+  await line("b", 2, "socket", "tsx_ipc");
+  await line("c", 1, "bench line", "dotfiles");
+  const html = renderDashboard(weeklyMetrics([]), new Date(), [], [], await readDistress(db));
+  await db.close();
+  const bench = html.indexOf('<details class="benchmark">');
+  const section = html.slice(html.indexOf("<h2>Distress</h2>"), bench);
+  // Weeks are Mondays: 2026-11-10 is in the week of 2026-11-09, 2026-11-17 in the week of 2026-11-16. Newest first.
+  assert.match(section, /<th>Week<\/th><th>dontask<\/th><th>tsx_ipc<\/th><th>unsorted<\/th><\/tr>/);
+  assert.match(section, /<tr><td>2026-11-16<\/td><td>–<\/td><td>1<\/td><td>1<\/td><\/tr><tr><td>2026-11-09<\/td><td>2<\/td><td>–<\/td><td>1<\/td><\/tr>/);
+  assert.match(section, /<summary>dontask \(2\)<\/summary>[\s\S]*heredoc refused[\s\S]*sed refused/);
+  assert.match(section, /<summary>unsorted \(2\)<\/summary>[\s\S]*no decision yet[\s\S]*&lt;b&gt;unsure&lt;\/b&gt;/);
+  assert.doesNotMatch(section, /<b>unsure|bench line/);
+  assert.match(html.slice(bench), /<summary>dotfiles \(1\)<\/summary>[\s\S]*bench line/);
 });
 
 test("distress renders an empty state with no lines, and sits after the waits and before the scores", () => {

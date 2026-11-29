@@ -118,9 +118,9 @@ test("makeBrief targets the worst metric of the last four weeks, skips the meta 
     ...Array.from({ length: 6 }, () => run({ factory: "gone", checks_passed: false })),
   ];
   const distress: Distress[] = [
-    { started_at: daysAgo(2), seq: 0, factory: "code", role: "implement", issue: 7, benchmark: false, text: "pnpm lint was refused." },
-    { started_at: daysAgo(1), seq: 0, factory: "code", role: "review", issue: 8, benchmark: true, text: "A replay's line." },
-    { started_at: daysAgo(1), seq: 0, factory: "docs", role: "spec", issue: 9, benchmark: false, text: "Another factory's line." },
+    { started_at: daysAgo(2), seq: 0, factory: "code", role: "implement", issue: 7, benchmark: false, text: "pnpm lint was refused.", area: "unsorted" },
+    { started_at: daysAgo(1), seq: 0, factory: "code", role: "review", issue: 8, benchmark: true, text: "A replay's line.", area: "unsorted" },
+    { started_at: daysAgo(1), seq: 0, factory: "docs", role: "spec", issue: 9, benchmark: false, text: "Another factory's line.", area: "unsorted" },
   ];
   const brief = makeBrief(runs, distress, NOW, "meta", dir) as Brief;
   assert.equal(brief.factory, "code");

@@ -1,6 +1,6 @@
 # Run log
 
-One row per agent run, in a table called `runs`, one row per score a scorer gave a benchmark run, in `scores` (TL-16), one row per stretch an issue spent in a factory state, in `transitions` (#86), and one row per `DISTRESS:` line an agent wrote, in `distress` (#87). The schema is [`migrations/`](migrations/), and the same files run on SQLite (locally, `.runlog/runlog.db`) and on Neon Postgres (in the cloud), so the two cannot drift.
+One row per agent run, in a table called `runs`, one row per score a scorer gave a benchmark run, in `scores` (TL-16), one row per stretch an issue spent in a factory state, in `transitions` (#86), one row per `DISTRESS:` line an agent wrote, in `distress` (#87), and one row per call that grouped such a line, in `decisions` (TL-33). The schema is [`migrations/`](migrations/), and the same files run on SQLite (locally, `.runlog/runlog.db`) and on Neon Postgres (in the cloud), so the two cannot drift.
 
 ```sh
 pnpm runlog:migrate   # SQLite in .runlog/, or Postgres when DATABASE_URL is set (.env.local is read if present)
@@ -110,6 +110,23 @@ An agent may write a line starting `DISTRESS:` in any message to say what in its
 | `text` | text | The line without `DISTRESS:`, trimmed, never empty. |
 
 Only assistant messages' text outside code fences is read, never tool results or user content, so an issue or a file cannot forge a line. A run keeps at most 10 lines, of at most 500 characters each; later lines and later characters are dropped. A run with none writes no rows.
+
+## Decisions
+
+TL-33 (#136): `finishRun` groups each distress line by platform area with one `choice` call to OpenRouter's Decisions API (`platform/distress/group.ts`, areas in `platform/distress/areas.ts`, model `typesafe/jev-1.14-20261014`), and logs each call in `decisions`, from [`migrations/005_decisions.sql`](migrations/005_decisions.sql). Only lines of the run with no `decisions` row are asked, so the fallback step's second `finishRun` costs nothing. The step is bounded by a timeout, and any error in it is reported to stderr and never stops the run's row from ending. With `OPENROUTER_API_KEY` unset nothing is asked and no row is written, so a later `finishRun` with the key groups the lines. `runs` is unchanged.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `run_id` | text | The run, `runs.id`. |
+| `seq` | integer | The distress line, `distress.seq`. With `run_id` it is the key. |
+| `model` | text | The model asked. |
+| `question` | text | The question key, `area`. |
+| `answer` | text | The area id, or `unsorted` when the confidence was below 0.8 or the call was refused, unanswered, failed or timed out. |
+| `probability` | double | The probability of the chosen area, when the API gives one; null otherwise. |
+| `confidence` | double | The answer's confidence; null when there was no answer. |
+| `input_tokens` | integer | Input tokens, null when the API does not report them. |
+| `cost_usd` | double | The API's usage cost; null when there was no answer. |
+| `latency_ms` | integer | The measured time of the call. |
 
 ## Dialect differences
 
