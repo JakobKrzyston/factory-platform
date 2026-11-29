@@ -102,6 +102,11 @@ const broken: [string, Record<string, string>, RegExp][] = [
   ["a trigger naming an agent that does not exist", { "triggers/build/trigger.yaml": trigger("factory:build", "ghost", END) }, /calls ghost, which has no agents\/ghost\/agent\.md/],
   ["an agent.md that does not parse", { "agents/build/agent.md": "---\ncontract: note\n---\nDo it.\n" }, /agents\/build\/agent\.md: missing setting: /],
   ["a pull-request agent without the pr-description skill", { "skills/pr-description/SKILL.md": "" }, /a pull-request agent needs skills\/pr-description\/SKILL\.md/],
+  [
+    "a meta agent without the pr-description skill",
+    { "agents/build/agent.md": agent("meta"), "skills/pr-description/SKILL.md": "" },
+    /a meta agent needs skills\/pr-description\/SKILL\.md/,
+  ],
   ["a scorer folder with no scorer.md", { "scorers/speed/README.md": "Fast.\n" }, /scorers\/speed: has no scorer\.md/],
   ["a scorer naming a measure that does not exist", { "scorers/cost/scorer.md": "---\nmeasure: speed\n---\nHow fast.\n" }, /scorers\/cost\/scorer\.md: measure must be one of/],
   ["a file that is code", { "triggers/go/run.sh": "echo hi\n" }, /triggers\/go\/run\.sh: is not Markdown or YAML/],

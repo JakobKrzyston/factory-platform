@@ -1,7 +1,7 @@
-/** Tests the benchmark gate (TL-23): which PRs are meta-PRs, how scorers are compared, and that a seeded
- *  regression blocks the PR. Run: pnpm test */
+/** Tests the benchmark gate (TL-23): which PRs are meta-PRs, how scorers are compared, that a seeded
+ *  regression blocks the PR, and that a meta agent's branch may change only factories/ (TL-22). Run: pnpm test */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { MEASURES, readScorers } from "../scorers/scorers";
 import type { Result } from "./bench";
-import { RULES, compare, gate, metaChange, newFailures } from "./gate";
+import { RULES, branchRule, compare, gate, metaChange, newFailures } from "./gate";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -116,6 +116,35 @@ test("a PR is a meta-PR only when every file it changes is under factories/, and
   const later = metaChange(root, "main", "prompt");
   assert.ok(later.meta);
   assert.deepEqual(later.factories, ["code"]);
+});
+
+test("a meta agent's branch that changes a file outside factories/ is refused by the gate's classify step; any other branch is not", () => {
+  const root = repo();
+  const meta = "factory/issue-140-meta-20261130T064100Z-AbC123";
+  branch(root, meta, { "factories/code/agents/implement/agent.md": "Implement better.\n" });
+  const escaped = "factory/issue-140-meta-20261130T064100Z-XyZ789";
+  branch(root, escaped, { "factories/code/agents/implement/agent.md": "Implement better.\n", "platform/x.ts": "export const x = 2;\n" });
+  branch(root, "factory/issue-141-20261130T064100Z-QwE456", { "platform/x.ts": "export const x = 3;\n" });
+
+  assert.equal(branchRule(meta, metaChange(root, "main", meta)), null);
+  assert.equal(
+    branchRule(escaped, metaChange(root, "main", escaped)),
+    `${escaped} is a meta agent's branch, which may change only files under factories/, but it changes files outside factories/, such as platform/x.ts`,
+  );
+  // The code factory's own PRs change platform/ all the time.
+  assert.equal(branchRule("factory/issue-141-20261130T064100Z-QwE456", metaChange(root, "main", "factory/issue-141-20261130T064100Z-QwE456")), null);
+
+  // The step benchmark.yml runs: its exit status fails the required `benchmark` status.
+  const classify = (head: string) =>
+    spawnSync(join(import.meta.dirname, "../../node_modules/.bin/tsx"), [join(import.meta.dirname, "gate.ts"), "main", head, "--classify", "--branch", head], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const allowed = classify(meta);
+  assert.deepEqual([allowed.status, allowed.stdout.trim()], [0, "meta=true"], allowed.stderr);
+  const refused = classify(escaped);
+  assert.deepEqual([refused.status, refused.stdout.trim()], [1, "meta=false"]);
+  assert.match(refused.stderr, /refused: .* is a meta agent's branch, which may change only files under factories\//);
 });
 
 test("compare passes an unchanged factory and a cost rise within tolerance, and never gates findings", () => {

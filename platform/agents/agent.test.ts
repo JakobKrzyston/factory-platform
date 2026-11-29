@@ -33,7 +33,8 @@ test("changing the model is one line", () => {
 
 test("the contract is one the run script keeps, whatever the agent is called", () => {
   assert.equal(parseAgent(VALID.replace("contract: note", "contract: pull-request")).contract, "pull-request");
-  assert.throws(() => parseAgent(VALID.replace("contract: note", "contract: implement")), /contract must be one of note, spec, pull-request, review, issues; got implement/);
+  assert.equal(parseAgent(VALID.replace("contract: note", "contract: meta")).contract, "meta");
+  assert.throws(() => parseAgent(VALID.replace("contract: note", "contract: implement")), /contract must be one of note, spec, pull-request, review, issues, meta; got implement/);
   assert.throws(() => parseAgent(VALID.replace("contract: note\n", "")), /missing setting: contract/);
 });
 

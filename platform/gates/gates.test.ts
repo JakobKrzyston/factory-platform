@@ -1,6 +1,6 @@
 /** Tests the quality gate: which checks it runs, its sandbox, and the stop hook's decision. Run: pnpm test */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { type CheckResult, baseChecks, runChecks } from "./checks";
-import { type GateConfig, MAX_BLOCKS, blocked, gateChecks, verdict, verificationCheck } from "./stop-hook";
+import { type GateConfig, MAX_BLOCKS, blocked, changedPaths, gateChecks, verdict, verificationCheck } from "./stop-hook";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 // srt sandboxes with Seatbelt on macOS and bubblewrap on Linux; GitHub's Ubuntu runners do not allow bubblewrap's
@@ -126,6 +126,30 @@ test("long output is cut to its last lines", () => {
   const { message } = verdict([result("lint", false, output)], 0);
   assert.match(message, /--- lint \(exit 1, last 60 of 100 lines\) ---\nline 41\n/);
   assert.doesNotMatch(message, /line 40\n/);
+});
+
+test("a meta agent's change outside its scope blocks the stop even with every check passing, and counts as a blocked attempt", () => {
+  const { block, message } = verdict([result("test", true)], 0, [], ["platform/x.ts is outside factories/code/."]);
+  assert.equal(block, true);
+  assert.match(message, /^Scope: you changed files you may not change, .* platform\/x\.ts is outside factories\/code\/\.$/);
+  assert.equal(blocked({ at: "", passed: true, checks: [], description_problems: [], scope_problems: ["x"] }), true);
+  assert.equal(blocked({ at: "", passed: true, checks: [], description_problems: [], scope_problems: [] }), false);
+});
+
+test("changedPaths lists a modified, an added, a deleted and an untracked file, and both sides of a rename, with the git metadata outside the checkout", () => {
+  const checkout = scratch();
+  const gitDir = join(scratch(), "git");
+  const git = (...args: string[]) => execFileSync("git", ["--git-dir", gitDir, "--work-tree", checkout, ...args], { cwd: checkout, encoding: "utf8" });
+  git("init", "--quiet");
+  for (const name of ["kept.md", "edited.md", "gone.md", "old name.md"]) writeFileSync(join(checkout, name), `${name}\n`);
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "base");
+  writeFileSync(join(checkout, "edited.md"), "changed\n");
+  rmSync(join(checkout, "gone.md"));
+  git("mv", "old name.md", "new name.md");
+  mkdirSync(join(checkout, "dir"));
+  writeFileSync(join(checkout, "dir/new.md"), "new\n");
+  assert.deepEqual(changedPaths(checkout, gitDir).sort(), ["dir/new.md", "edited.md", "gone.md", "new name.md", "old name.md"]);
 });
 
 test(`the hook stops blocking after ${MAX_BLOCKS} blocked attempts`, () => {

@@ -18,8 +18,10 @@ export const TOOLS = ["Bash", "Edit", "Read", "Write"] as const;
  *    pull-request  as note, with the checks and description gate; opens a draft PR
  *    review        the latest spec and the PR's diff only; citation gate; comments on the PR
  *    issues        as note, with a read-only checkout (no Edit or Write); proposals gate; each proposal is filed as an
- *                  issue labelled factory:proposed, which a person may queue */
-export const CONTRACTS = ["note", "spec", "pull-request", "review", "issues"] as const;
+ *                  issue labelled factory:proposed, which a person may queue
+ *    meta          as note, with a brief naming the run log's worst metric; the checks, description, hypothesis and
+ *                  scope gates; opens a draft PR that changes only the target factory's definitions (TL-22) */
+export const CONTRACTS = ["note", "spec", "pull-request", "review", "issues", "meta"] as const;
 
 /** One agent's settings and prompt. */
 export type Agent = {

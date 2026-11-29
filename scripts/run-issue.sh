@@ -15,6 +15,10 @@
 #                 posts the review on the PR and prints the PR's URL
 #   issues        the issue and its comments, a read-only checkout; files each proposal in
 #                 the answer as an issue labelled factory:proposed and prints the URLs
+#   meta          the issue and a brief naming the run log's worst metric (TL-22); as
+#                 pull-request, but the change may touch only the target factory's
+#                 definitions, and the PR's title and footer state the metric and the
+#                 expected direction. Prints "No metric to improve: ..." when none qualifies
 #
 # The agent works in a fresh clone and can only read and write that clone and run
 # sandboxed shell commands; it cannot reach GitHub. For pull-request, a stop hook refuses
@@ -29,10 +33,11 @@
 # review reviews `patch`, a pull-request run's changes.patch, committed onto the base. A
 # replay reads nothing from GitHub and writes nothing to it: pull-request prints the path
 # of its changes.patch and review the path of its review.md instead of publishing them,
-# and the run's row is marked benchmark.
+# and the run's row is marked benchmark. A meta agent has no replay: its input is the
+# production run log.
 #
 # Exit status: 0 with the role's output on stdout; 3 with the agent's question on
-# stdout when it stopped to ask one; 4, from pull-request only, when the PR opened
+# stdout when it stopped to ask one; 4, from pull-request and meta only, when the PR opened
 # but its description still lacks its risk or evidence after the stop hook gave
 # up refusing it (TL-8), with the PR's URL on the first line of stdout and one
 # problem per line after it; 5, from review only, when it posted a review with
@@ -133,7 +138,7 @@ done
 # A pull-request agent's final message becomes the PR description, which its stop
 # hook checks (TL-8), so the platform hands it the factory's skill and the template
 # the check enforces rather than trusting each definition to quote them.
-if [[ $CONTRACT == pull-request ]]; then
+if [[ $CONTRACT == pull-request || $CONTRACT == meta ]]; then
   SYSTEM+="
 
 Write the pull request description as this skill says:
@@ -155,12 +160,10 @@ fi
 SYSTEM+="
 
 $(cat "$ROOT/platform/distress/prompt.md")"
-# The parser requires Read.
-ALLOWED_TOOLS=("Read(./**)")
-if jq -e '.tools | index("Edit")' <<<"$AGENT" >/dev/null; then ALLOWED_TOOLS+=("Edit(./**)"); fi
-# Write is how an agent creates a file: Edit changes only existing ones, and dontAsk
-# refuses many sandboxed Bash commands that write, even inside the clone (#67).
-if jq -e '.tools | index("Write")' <<<"$AGENT" >/dev/null; then ALLOWED_TOOLS+=("Write(./**)"); fi
+if [[ $CONTRACT == meta && -n $REPLAY ]]; then
+  echo "run: a meta agent reads the production run log, so it has no replay" >&2
+  exit 1
+fi
 
 # An explicit exit: bash 3.2 gives the EXIT trap a status of 0 after a failed ${VAR:?}.
 if [[ -z ${ANTHROPIC_API_KEY:-} ]]; then
@@ -176,6 +179,9 @@ GIT_DIR_OUTSIDE=$GIT_PARENT/git
 repo_git() { git -C "$WORKDIR" --git-dir="$GIT_DIR_OUTSIDE" --work-tree="$WORKDIR" "$@"; }
 # The run directory's suffix keeps two pull-request runs of one issue in the same second off one branch (#110).
 BRANCH=factory/issue-$NUMBER-$STAMP-${RUN_ID##*-}
+# The benchmark gate's branch rule finds a meta agent's PR by this name (platform/bench/gate.ts, TL-22). It keeps the
+# factory/issue-<n>- prefix the queue finds an issue's PR by.
+if [[ $CONTRACT == meta ]]; then BRANCH=factory/issue-$NUMBER-meta-$STAMP-${RUN_ID##*-}; fi
 
 # A replay fetches only the base and its history: the repository's later commits
 # hold the PR that closed the issue, which the agent could read with git.
@@ -327,13 +333,47 @@ elif [[ $CONTRACT == pull-request && $CONTINUING == true ]]; then
   # Fetched by commit, onto a local branch of the PR's name: the clone has none.
   repo_git fetch --quiet origin "$PR_HEAD"
   repo_git switch --quiet -c "$BRANCH" "$PR_HEAD"
-elif [[ $CONTRACT == pull-request ]]; then
+elif [[ $CONTRACT == pull-request || $CONTRACT == meta ]]; then
   repo_git switch --quiet -c "$BRANCH"
 fi
+
+# A meta agent's brief (TL-22): the platform reads the run log, never the agent, picks the worst metric of a factory
+# other than this one, and says where the agent may write. The scope comes from the clone's definitions as they are
+# before the agent starts.
+META_SCOPE=null
+if [[ $CONTRACT == meta ]]; then
+  (cd "$ROOT" && DATABASE_URL=${DATABASE_URL:-} node_modules/.bin/tsx platform/meta/meta.ts brief "$FACTORY" "$WORKDIR/factories" "$RUN_DIR/brief.json")
+  if jq -e 'has("none")' "$RUN_DIR/brief.json" > /dev/null; then
+    jq -n --arg run_id "$RUN_ID" --arg run_log_id "$RUN_LOG_ID" --arg role "$ROLE" --arg contract "$CONTRACT" \
+      --arg issue "$ISSUE_URL" --arg repo "$REPO" --slurpfile brief "$RUN_DIR/brief.json" \
+      '{run_id: $run_id, run_log_id: $run_log_id, role: $role, contract: $contract, issue: $issue, repo: $repo, meta: $brief[0]}' > "$RUN_DIR/run.json"
+    jq -r .none "$RUN_DIR/brief.json"
+    OUTCOME=done
+    exit 0
+  fi
+  META_SCOPE=$(jq -c .scope "$RUN_DIR/brief.json")
+fi
+
+# The parser requires Read. A meta agent's file tools reach only its scope's paths; Bash can still write anywhere in the
+# clone, so the stop hook and the check after the run hold the scope.
+EDITABLE=("./**")
+if [[ $CONTRACT == meta ]]; then
+  EDITABLE=()
+  while IFS= read -r ALLOWED; do EDITABLE+=("./$ALLOWED"); done < <(jq -r '.allowed[] | if endswith("/") then . + "**" else . end' <<<"$META_SCOPE")
+fi
+ALLOWED_TOOLS=("Read(./**)")
+for TOOL in Edit Write; do
+  # Write is how an agent creates a file: Edit changes only existing ones, and dontAsk
+  # refuses many sandboxed Bash commands that write, even inside the clone (#67).
+  if jq -e --arg tool "$TOOL" '.tools | index($tool)' <<<"$AGENT" >/dev/null; then
+    for PATTERN in "${EDITABLE[@]}"; do ALLOWED_TOOLS+=("$TOOL($PATTERN)"); done
+  fi
+done
 jq -n --arg checkout "$WORKDIR" --arg run_dir "$RUN_DIR" --arg home "$HOME" --arg key_dir "$KEY_DIR" \
-  --arg verification "$VERIFICATION_COMMAND" \
+  --arg verification "$VERIFICATION_COMMAND" --arg git_dir "$GIT_DIR_OUTSIDE" --argjson scope "$META_SCOPE" \
   '{checkout: $checkout, package_json: "\($run_dir)/base-package.json", log: "\($run_dir)/gates.jsonl",
-    deny_read: [$home, $key_dir], verification: (if $verification == "" then null else $verification end)}' > "$RUN_DIR/gate.json"
+    deny_read: [$home, $key_dir], verification: (if $verification == "" then null else $verification end),
+    meta: (if $scope == null then null else {git_dir: $git_dir, scope: $scope} end)}' > "$RUN_DIR/gate.json"
 
 # Bash runs in the OS sandbox (scripts/agent-settings.sh). The stop hook runs outside it,
 # and runs the checks in a sandbox of its own (platform/gates/checks.ts). It runs
@@ -342,7 +382,7 @@ jq -n --arg checkout "$WORKDIR" --arg run_dir "$RUN_DIR" --arg home "$HOME" --ar
 # is gated by their citations of the standing rules (TL-9), which run no code from
 # the clone.
 HOOKS='{}'
-if [[ $CONTRACT == pull-request ]]; then
+if [[ $CONTRACT == pull-request || $CONTRACT == meta ]]; then
   HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/gates/stop-hook.ts \"$RUN_DIR/gate.json\"" \
     '{Stop: [{hooks: [{type: "command", command: $command, timeout: 900}]}]}')
 elif [[ $CONTRACT == review ]]; then
@@ -402,6 +442,11 @@ $SHOWN_OUTPUT
 
 If this output shows a crash (an uncaught exception or stack trace, a TypeError, a failed import) and not a report that the behaviour is missing, the command may be broken: it could never pass for a correct change."
   fi
+  if [[ $CONTRACT == meta ]]; then
+    PROMPT+="
+
+$(cd "$ROOT" && node_modules/.bin/tsx platform/meta/meta.ts prompt "$RUN_DIR/brief.json")"
+  fi
   if [[ $CONTINUING == true ]]; then
     PR_NUMBER=${PR_URL##*/}
     HEAD_COMMITTED_AT=$(repo_git show -s --format=%cI "$PR_HEAD")
@@ -437,6 +482,10 @@ jq -n \
     permission_mode: $permission_mode, settings: $settings[0],
     claude_version: $claude_version, started_at: $started_at, verification: $verification}' \
   --args "${ALLOWED_TOOLS[@]}" > "$RUN_DIR/run.json"
+if [[ $CONTRACT == meta ]]; then
+  jq --slurpfile brief "$RUN_DIR/brief.json" '. + {meta: ($brief[0] | {factory, metric, direction, value, bad, sample, since, until})}' \
+    "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
+fi
 
 echo "run $RUN_ID: $ROLE agent ($CONTRACT) working in $WORKDIR (limit ${TIME_LIMIT_SECONDS}s)" >&2
 
@@ -492,11 +541,11 @@ jq \
   --arg finished_at "$(date -u +%FT%TZ)" \
   '. + {finished_at: $finished_at, exit_code: $exit_code, timed_out: ($exit_code == 142),
         model_id: $model_id, files_changed: $files_changed, github_dir_changed: ($workflows_changed > 0),
-        checks_passed: (if .contract == "pull-request" then ($gates | last | .passed // false) else null end),
+        checks_passed: (if .contract == "pull-request" or .contract == "meta" then ($gates | last | .passed // false) else null end),
         checks: ($gates | last | .checks // []),
         verification: (if .verification.command then .verification + {head_exit: ($gates | last | .checks // [] | map(select(.name == "verification")) | first | .exit_code)} else .verification end),
         description_problems: ($gates | last | .description_problems // []),
-        gate_attempts: ($gates | length), gate_failures: ($gates | map(select((.passed | not) or ((.description_problems // []) | length > 0))) | length),
+        gate_attempts: ($gates | length), gate_failures: ($gates | map(select((.passed | not) or ((.description_problems // []) | length > 0) or ((.scope_problems // []) | length > 0))) | length),
         result_subtype: $result.subtype, is_error: $result.is_error,
         num_turns: $result.num_turns, duration_ms: $result.duration_ms,
         cost_usd: $result.total_cost_usd, usage: $result.usage,
@@ -634,6 +683,15 @@ $(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tur
   exit 0
 fi
 
+# The stop hook gave a meta agent its chances; this is the check that decides. A change that reaches outside the
+# target factory, or into what grades it, opens no pull request (TL-22). --no-renames lists both sides of a move.
+if [[ $CONTRACT == meta ]] && ! repo_git diff --cached --name-only --no-renames \
+    | (cd "$ROOT" && node_modules/.bin/tsx platform/meta/meta.ts scope "$RUN_DIR/brief.json") > "$RUN_DIR/check-scope.txt"; then
+  echo "run $RUN_ID: the change reaches outside its scope, $(jq -r '.scope.allowed | join(", ")' "$RUN_DIR/brief.json"), so no pull request; see $RUN_DIR/check-scope.txt" >&2
+  cat "$RUN_DIR/check-scope.txt" >&2
+  exit 1
+fi
+
 if [[ $(jq -r '.checks_passed' "$RUN_DIR/run.json") != true || $CHANGED -eq 0 || $WORKFLOWS_CHANGED -ne 0 ]]; then
   echo "run $RUN_ID: no pull request (agent exit $STATUS, result $(jq -r '.result_subtype' "$RUN_DIR/run.json"), checks passed $(jq -r '.checks_passed' "$RUN_DIR/run.json"), $CHANGED files changed, $WORKFLOWS_CHANGED under .github); see $RUN_DIR" >&2
   exit 1
@@ -650,6 +708,16 @@ if [[ -n $REPLAY ]]; then
   exit 0
 fi
 
+# A meta agent's PR states the metric it targets and the expected direction in its title and its footer, written
+# here from the brief rather than trusted to the agent (TL-22).
+PR_TITLE=$TITLE
+META_ROWS=
+if [[ $CONTRACT == meta ]]; then
+  PR_TITLE=$(jq -r .title "$RUN_DIR/brief.json")
+  META_ROWS="
+$(jq -r '"| Targets | \(.target) |\n| Expected direction | \(.direction): \(if .direction == "up" then "higher" else "lower" end) is better |\n| Scope | \(.scope.allowed | map("`\(.)`") | join(", "))\(if .scope.denied == [] then "" else ", except " + (.scope.denied | map("`\(.path)`") | join(", ")) end) |"' "$RUN_DIR/brief.json")"
+fi
+
 # Built before the push, so a failure here cannot leave a branch without a PR.
 PR_BODY="${SUMMARY:-The agent left no summary.}
 
@@ -657,7 +725,7 @@ PR_BODY="${SUMMARY:-The agent left no summary.}
 
 Opened unattended by \`scripts/run-issue.sh\` in [factory-platform](https://github.com/JakobKrzyston/factory-platform). A human reviews and merges.
 
-$(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tools | \(.tools | join(", ")) (file tools limited to the clone, Bash sandboxed) |\n| Checks | \(if .checks == [] then "none defined" else (.checks | map(.name) | join(", ")) + " passed" end); \(.gate_failures) of \(.gate_attempts) attempts to finish refused |\n| Time limit | \(.time_limit_seconds)s |\n| Turns | \(.num_turns) |\n| Agent time | \(.duration_ms / 1000 | floor)s |\n| Cost | $\(.cost_usd * 100 | round / 100) |\n| Verification | \(.verification | if . == null then "none: the issue has no spec comment" elif has("problems") then "none: the spec has no valid Verification section" elif has("none") then "none: \(.none | gsub("\n"; " ") | gsub("\\|"; "\\|"))" else "``\(.command | gsub("\n"; " ") | gsub("\\|"; "\\|"))``: failed on the base (exit \(.base_exit)), passes on this change" end) |"' "$RUN_DIR/run.json")
+$(jq -r --arg contract "$CONTRACT" '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tools | \(.tools | join(", ")) (file tools limited to the clone, Bash sandboxed) |\n| Checks | \(if .checks == [] then "none defined" else (.checks | map(.name) | join(", ")) + " passed" end); \(.gate_failures) of \(.gate_attempts) attempts to finish refused |\n| Time limit | \(.time_limit_seconds)s |\n| Turns | \(.num_turns) |\n| Agent time | \(.duration_ms / 1000 | floor)s |\n| Cost | $\(.cost_usd * 100 | round / 100) |\n| Verification | \(.verification | if $contract == "meta" then "none: the benchmark gate (TL-23) compares the factory before and after this change" elif . == null then "none: the issue has no spec comment" elif has("problems") then "none: the spec has no valid Verification section" elif has("none") then "none: \(.none | gsub("\n"; " ") | gsub("\\|"; "\\|"))" else "``\(.command | gsub("\n"; " ") | gsub("\\|"; "\\|"))``: failed on the base (exit \(.base_exit)), passes on this change" end) |"' "$RUN_DIR/run.json")$META_ROWS
 
 Closes #$NUMBER"
 
@@ -669,7 +737,7 @@ if [[ $(gh issue view "$ISSUE_URL" --json state --jq .state) != OPEN ]]; then
 fi
 
 repo_git add -A
-repo_git commit --quiet -m "Resolve #$NUMBER: $TITLE"
+repo_git commit --quiet -m "Resolve #$NUMBER: $PR_TITLE"
 if [[ $CONTINUING == true ]]; then
   # Onto the PR's own branch, never forced; its draft or ready state stays as a person left it.
   repo_git push --quiet origin "$BRANCH"
@@ -681,7 +749,7 @@ else
   repo_git push --quiet -u origin "$BRANCH"
 
   PR_URL=$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$BRANCH" \
-    --title "$TITLE" --body "$PR_BODY")
+    --title "$PR_TITLE" --body "$PR_BODY")
   # head_sha is what the run handed off; rework compares the merged PR against it.
   jq --arg pr "$PR_URL" --arg head_sha "$(repo_git rev-parse HEAD)" '. + {pr: $pr, head_sha: $head_sha}' \
     "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
