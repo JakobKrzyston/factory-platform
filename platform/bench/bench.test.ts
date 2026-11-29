@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { readRuns } from "../dashboard/dashboard";
@@ -208,6 +208,8 @@ test(
     write("gh", `#!/usr/bin/env bash\necho "gh $*" >> "${calls}"\nexit 1\n`);
     write("git", `#!/usr/bin/env bash\necho "git $*" >> "${calls}"\nexec "${sh(work, "which", "git")}" "$@"\n`);
     write("claude", FAKE_CLAUDE);
+    // Every run starts in the same second, so the four run directories counted below must not depend on timing (#110).
+    write("date", `#!/usr/bin/env bash\nif [[ \${2:-} == +%Y%m%dT%H%M%SZ ]]; then echo 20261128T000000Z; else exec "${sh(work, "which", "date")}" "$@"; fi\n`);
 
     const replay = (agent: string, patch: string, extra: Record<string, string> = {}, fakeSpec = "", specBody = "Write replayed.txt.") => {
       writeFileSync(join(bin, "spec.md"), fakeSpec);
@@ -225,6 +227,9 @@ test(
     const patch = build.stdout.trim();
     assert.match(readFileSync(patch, "utf8"), /\+\+\+ b\/replayed.txt/);
     assert.equal(readFileSync(join(dirname(patch), "history.txt"), "utf8").trim(), baseSha);
+    // The branch carries the run directory's unique suffix, so a second run in the same second gets its own (#110).
+    const suffix = basename(dirname(patch)).split("-").at(-1);
+    assert.equal(JSON.parse(readFileSync(join(dirname(patch), "run.json"), "utf8")).branch, `factory/issue-7-20261128T000000Z-${suffix}`);
     // Each agent gets the file tools its agent.md lists, confined to the clone; a pull-request agent creates files
     // with Write (#67).
     assert.deepEqual(allowedTools(dirname(patch)), ["Read(./**)", "Edit(./**)", "Write(./**)"]);
