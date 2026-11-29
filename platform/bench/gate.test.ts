@@ -134,9 +134,10 @@ test("a meta agent's branch that changes a file outside factories/ is refused by
   // The code factory's own PRs change platform/ all the time.
   assert.equal(branchRule("factory/issue-141-20261130T064100Z-QwE456", metaChange(root, "main", "factory/issue-141-20261130T064100Z-QwE456")), null);
 
-  // The step benchmark.yml runs: its exit status fails the required `benchmark` status.
+  // The step benchmark.yml runs: its exit status fails the required `benchmark` status. tsx's loader, resolved from
+  // here since the cwd is the test repository, and not tsx's CLI, whose IPC socket the gate's sandbox denies.
   const classify = (head: string) =>
-    spawnSync(join(import.meta.dirname, "../../node_modules/.bin/tsx"), [join(import.meta.dirname, "gate.ts"), "main", head, "--classify", "--branch", head], {
+    spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), join(import.meta.dirname, "gate.ts"), "main", head, "--classify", "--branch", head], {
       cwd: root,
       encoding: "utf8",
     });
