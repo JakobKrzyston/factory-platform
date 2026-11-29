@@ -113,7 +113,11 @@ The factory acts on GitHub as its own GitHub App, never as the owner and never t
 Two rulesets on `main`, kept as JSON in `.github/rulesets/` and applied with `pnpm merge-gate`:
 
 - **main: human merges** restricts updates, deletion and force pushes, and requires one approving review that is dismissed by later pushes and must come after the last push. Only the admin role bypasses it, and only through a pull request. The update restriction is what stops the App merging even after a human approves; the review rule is what stops anyone merging factory work unreviewed. The owner's bypass is how the owner merges their own PRs, since nobody else can review them.
-- **main: green checks** requires the `checks` job from `.github/workflows/ci.yml` and the `benchmark` status the benchmark gate sets (TL-23), both pinned to the GitHub Actions app so nothing else can report them. Nobody bypasses it.
+- **main: green checks** requires the `checks` job from `.github/workflows/ci.yml`, the `benchmark` status the benchmark gate sets (TL-23) and the `review` status the review gate sets (TL-34), all pinned to the GitHub Actions app so nothing else can report them. Nobody bypasses it.
+
+The review gate (`.github/workflows/review.yml`, `platform/gates/review-status.ts`) runs on every push to a PR and every comment on one. On a factory PR (opened by a Bot from a `factory/` branch of this repository) it finds the newest commit the factory pushed and the factory's newest review comment that names it (`Reviewed unattended at <sha>`). With no such review the status is `pending`, with a `blocking` finding it is `failure`, otherwise `success`. A person's commits after the factory's are covered by that person's approval, so they change nothing. A factory rework is a new commit and waits for its own review. The owner, and only the owner (`author_association` `OWNER`), releases a held PR with a comment whose first line is `/review-override <sha>`, and the status then says who overrode it. Any other PR gets `success` at once.
+
+Tested by: TL-34 (`docs/notes/34-review-gate.md`).
 
 Two rulesets, because bypass is per ruleset: one ruleset would let the owner skip checks along with review. `pnpm check-merge-gate` proves the gate from the App's side by opening a PR, trying to approve and merge it, and expecting both to be refused.
 
