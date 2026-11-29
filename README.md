@@ -26,6 +26,7 @@ flowchart LR
 - The factory can open a PR but can never approve or merge one.
 - For a change to documentation only, add `factory:docs` instead. The docs factory runs the same four roles with prompts for documentation, and its labels are `factory:docs-spec`, `factory:docs-implement` and `factory:docs-review` (TL-19).
 - Every Monday the meta factory opens an issue and proposes one change to another factory's definitions, aimed at that factory's worst metric in the run log. The draft PR names the metric and the direction it should move, touches nothing outside `factories/`, and is benchmarked before and after like any other change to a factory (TL-22, [`factories/meta/`](factories/meta/README.md)).
+- Every Monday the personal factory opens an issue and posts a research digest on it: the week's papers and Claude Code changes that bear on this project, from feeds the platform fetches, since agents have no network. Its work ends in a comment, not a PR (TL-24, [`factories/personal/`](factories/personal/README.md)).
 
 ## The layers
 

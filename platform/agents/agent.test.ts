@@ -34,7 +34,7 @@ test("changing the model is one line", () => {
 test("the contract is one the run script keeps, whatever the agent is called", () => {
   assert.equal(parseAgent(VALID.replace("contract: note", "contract: pull-request")).contract, "pull-request");
   assert.equal(parseAgent(VALID.replace("contract: note", "contract: meta")).contract, "meta");
-  assert.throws(() => parseAgent(VALID.replace("contract: note", "contract: implement")), /contract must be one of note, spec, pull-request, review, issues, meta; got implement/);
+  assert.throws(() => parseAgent(VALID.replace("contract: note", "contract: implement")), /contract must be one of note, spec, pull-request, review, issues, meta, digest; got implement/);
   assert.throws(() => parseAgent(VALID.replace("contract: note\n", "")), /missing setting: contract/);
 });
 
@@ -45,6 +45,17 @@ test("an issues agent reads and runs commands but may not have Edit or Write", (
   assert.throws(() => parseAgent(issues.replace("tools: Bash, Read", "tools: Read, Write")), /an issues agent may not have Edit or Write/);
   // Other contracts keep their tools.
   assert.deepEqual(parseAgent(VALID.replace("tools: Bash, Read", "tools: Read, Edit, Write")).tools, ["Read", "Edit", "Write"]);
+});
+
+test("a digest agent names the feeds the platform fetches, reads only, and no other agent names feeds", () => {
+  const digest = VALID.replace("contract: note", "contract: digest").replace("tools: Bash, Read", "tools: Read\nsources: https://a.test/feed, http://b.test/rss?q=x+y");
+  assert.deepEqual(parseAgent(digest).sources, ["https://a.test/feed", "http://b.test/rss?q=x+y"]);
+  assert.throws(() => parseAgent(digest.replace("tools: Read", "tools: Read, Write")), /a digest agent may not have Edit or Write/);
+  assert.throws(() => parseAgent(digest.replace(/sources: .*\n/, "")), /a digest agent needs sources/);
+  assert.throws(() => parseAgent(digest.replace("http://b.test/rss?q=x+y", "file:///etc/passwd")), /sources must be http or https URLs; got file:\/\/\/etc\/passwd/);
+  assert.throws(() => parseAgent(digest.replace("http://b.test/rss?q=x+y", "not a url")), /got not a url/);
+  assert.throws(() => parseAgent(VALID.replace("tools: Bash, Read", "tools: Bash, Read\nsources: https://a.test/feed")), /only a digest agent may have sources/);
+  assert.equal("sources" in parseAgent(VALID), false);
 });
 
 test("a tool the run script cannot confine is refused", () => {
