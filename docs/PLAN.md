@@ -114,7 +114,7 @@ A workflow fires when an issue gets the `factory:ready` label and moves it throu
 
 ### TL-7: Separate triage, spec, implement and review agents
 
-feature · agents · 2026-Q4
+feature · agents · 2026-Q4 · done
 
 Each role is a file under `agents/<role>/agent.md` with its own prompt, model, tools and skills. The reviewer never sees the implementer's context, so it catches what the author could not. Triage runs on a cheaper model.
 
@@ -126,7 +126,7 @@ Each role is a file under `agents/<role>/agent.md` with its own prompt, model, t
 
 ### TL-8: Pull requests that explain themselves
 
-feature · agents · 2026-Q4
+feature · agents · 2026-Q4 · done
 
 Every factory PR states what changed, how to try it, the risk (one-way or two-way door), the blast radius, and the evidence: tests added, screenshots for UI, and which checks passed.
 
@@ -137,7 +137,7 @@ Every factory PR states what changed, how to try it, the risk (one-way or two-wa
 
 ### TL-9: Review comments become standing rules
 
-feature · agents · 2027-Q1
+feature · agents · 2027-Q1 · done
 
 Every human review comment is captured into `standards/` so the same comment never has to be left twice. The review agent reads the standards file, and a retro step proposes new rules from the week's comments.
 
@@ -178,7 +178,7 @@ A table (SQLite locally, Neon in the cloud) with one row per agent run: factory,
 
 ### TL-12: Every agent run writes its log row
 
-infrastructure · measurement · 2027-Q1
+infrastructure · measurement · 2027-Q1 · done
 
 Hooks and the workflow write a row at the start and end of each run. Token counts and cost come from the harness output; rework comes from comparing the PR at hand-off with the PR at merge.
 
@@ -189,7 +189,7 @@ Hooks and the workflow write a row at the start and end of each run. Token count
 
 ### TL-13: Cost and rework dashboard
 
-feature · measurement · 2027-Q1
+feature · measurement · 2027-Q1 · done
 
 A page showing cost per PR, time per stage, pass rate at each gate and rework rate, per factory and per week. The chart that goes in the portfolio.
 
@@ -230,7 +230,7 @@ A command that runs the benchmark through a named factory version in isolated ch
 
 ### TL-16: Scorers
 
-feature · measurement · 2027-Q1
+feature · measurement · 2027-Q1 · done
 
 Automated graders under `scorers/<name>/scorer.md`: did the tests the issue needed pass, did the diff stay inside the files the spec named, how many review findings, what did it cost. Scores are rows in the run log, so they appear on the dashboard.
 
@@ -260,7 +260,7 @@ infrastructure · platform · 2027-Q2 · done
 
 ### TL-18: Shared platform layer
 
-infrastructure · platform · 2027-Q2
+infrastructure · platform · 2027-Q2 · done
 
 The queue, the run log, the gate runner and the replay harness live once under `platform/` and are used by every factory. Only agents, triggers, scorers and skills are per factory.
 
@@ -271,7 +271,7 @@ The queue, the run log, the gate runner and the replay harness live once under `
 
 ### TL-19: A second factory made by copying the first
 
-feature · platform · 2027-Q2
+feature · platform · 2027-Q2 · done
 
 A factory for a different kind of work (documentation or frontend verification) created by copying the first directory and editing agents and triggers. The comparison shows what is truly shared and what is not.
 
@@ -282,7 +282,7 @@ A factory for a different kind of work (documentation or frontend verification) 
 
 ### TL-20: Definition validator
 
-infrastructure · platform · 2027-Q2
+infrastructure · platform · 2027-Q2 · done
 
 A script that checks a factory directory: one foreman, every trigger names an existing agent, every scorer is referenced, no secrets in files. Runs in CI on every change to `factories/`.
 
