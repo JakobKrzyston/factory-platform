@@ -25,7 +25,7 @@ The files to change and how, and existing code to reuse rather than duplicate.
 The tests to add or change, and the commands that must pass.
 
 ## Verification
-One shell command, on one line, in a fenced `sh` block. It must exit non-zero on the repository as it is now and exit 0 once the change is made correctly. It runs in a sandbox with no network, from the repository root, after the dependencies are installed. Prefer a command that runs the specific new or changed test. If no command can tell the difference (a change to prose only), write the single line `None: <why>` instead of a block.
+One shell command, on one line, in a fenced `sh` block. It must exit non-zero on the repository as it is now and exit 0 once the change is made correctly. It runs from the repository root, after the dependencies are installed, in the gate's sandbox, so write one that can run there: there is no network and no home directory, so `git`, which cannot read its configuration, fails. `pnpm <script>` runs a script as the repository's `package.json` defines it now (a script the change adds is not there), and `pnpm exec <bin>` runs a dependency's binary; any other `pnpm` subcommand, `pnpm run` included, exits 127, and a dependency's binary needs `pnpm exec`. `node --import tsx <file>` works, but tsx's CLI (`tsx <file>`, or a script that calls it) cannot start. Prefer a command that runs the specific new or changed test. If no command can tell the difference (a change to prose only), write the single line `None: <why>` instead of a block.
 
 ## Out of scope
 What a reasonable implementer might also do but must not.
