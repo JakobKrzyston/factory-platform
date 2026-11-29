@@ -32,7 +32,7 @@ Each case is `benchmark/<issue>-<slug>/case.md`. TL-15's harness reads it, so a 
 | `base_sha` | Where a replay starts: the merge-base of the PR's head and the `main` it merged into, so `git diff <base_sha> <PR head>` is exactly the PR's diff. With no PR, it is `main` when the factory first saw the issue. |
 | `role` | The role this case mainly tests: `triage`, `spec`, `implement` or `review`. |
 | `stages` | The roles to replay, comma-separated, in chain order. They include `role`. |
-| `files` | The paths the change may touch, comma-separated. With a PR, this is exactly the PR's file list. TL-16's scope scorer reads it. |
+| `files` | The paths the change may touch, comma-separated. With a PR, this is the PR's file list, plus any path the expected outcome also accepts. An entry may be a glob, such as `platform/**/*.test.ts`, matched with Node's `path.matchesGlob`. TL-16's scope scorer reads it, and the benchmark gate blocks any drop in its score, so a path a correct patch can touch belongs here (#134). |
 | `checks` | One shell line, run with `bash` from the replay checkout's root after its dependencies are installed. Exit 0 means the outcome is proven. Several commands are joined with `&&`. It is required when `stages` include `implement`, and empty otherwise. |
 
 The body has two sections:

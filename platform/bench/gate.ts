@@ -27,9 +27,10 @@ import { type Case, readCases } from "./cases";
 export const RULES: Record<string, { better: "higher" | "lower" | null; tolerance: number }> = {
   // A case whose checks passed before must still pass.
   tests: { better: "higher", tolerance: 0 },
-  // A harmless triage prompt change sent one of two scored implement runs half outside its files, a 25% drop in the
-  // mean, on #127. A single benchmark run has only a few implement cases, so one case's noise moves the mean that far.
-  scope: { better: "higher", tolerance: 0.3 },
+  // A case's `files` lists every path a correct patch may touch, so a patch outside them is out of scope, not noise.
+  // All 43 recorded implement patches score 1 against them. On a mean over two or three runs, a tolerance wide enough
+  // for one case's drift also passes a patch that leaves its files entirely (docs/notes/134-scope-gate-spread.md).
+  scope: { better: "higher", tolerance: 0 },
   // An agent's cost moves between two runs of the same version, so a little more is allowed before it counts
   // (docs/notes/23-benchmark-gate.md).
   cost: { better: "lower", tolerance: 0.25 },

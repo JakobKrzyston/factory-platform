@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { MEASURES, readScorers } from "../scorers/scorers";
+import { type Grade, MEASURES, readScorers } from "../scorers/scorers";
 import type { Result } from "./bench";
+import { readCases } from "./cases";
 import { RULES, branchRule, compare, gate, metaChange, newFailures } from "./gate";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -265,4 +266,56 @@ test("the gate benchmarks nothing and comments nothing on a PR that is not a met
     throw new Error("benchmarked a PR that is not a meta-PR");
   });
   assert.deepEqual(result, { blocked: false, comment: null, summary: "not a meta-PR: it changes files outside factories/, such as platform/x.ts" });
+});
+
+// Each implement run's files, as the run log's scope reasons recorded them on #127's two benchmark runs and on #133.
+// Case 52's implement asked a question where it is missing, so only 60 and 61 were compared there.
+const IN = { 52: "platform/queue/queue.test.ts", 60: "scripts/check-merge-gate.ts", 61: "platform/plan/plan.test.ts" };
+const RECORDED: Record<string, { before: Record<number, string[]>; after: Record<number, string[]> }> = {
+  "#127, first run": {
+    before: { 60: [IN[60]], 61: [IN[61]] },
+    after: { 60: [IN[60]], 61: [IN[61], "scripts/render-plan.ts"] },
+  },
+  "#127, second run": {
+    before: { 52: [IN[52]], 60: [IN[60]], 61: ["platform/docs/plan.test.ts"] },
+    after: { 52: [IN[52]], 60: [IN[60]], 61: [IN[61]] },
+  },
+  "#133": {
+    before: { 60: [IN[60]], 61: [IN[61], "scripts/render-plan.ts"] },
+    after: { 60: [IN[60]], 61: ["platform/docs/plan.test.ts", "scripts/render-plan.ts"] },
+  },
+};
+
+/** Scores implement patches touching these files, by issue, with main's scope measure and benchmark cases. */
+function implementRuns(touched: Record<number, string[]>): Result[] {
+  const cases = readCases(join(import.meta.dirname, "../../benchmark"));
+  const dir = mkdtempSync(join(tmpdir(), "scope-replay-"));
+  return Object.entries(touched).map(([issue, files]) => {
+    const c = cases.find((x) => x.issue === Number(issue));
+    assert.ok(c, `no benchmark case for #${issue}`);
+    const patch = join(dir, `${issue}.patch`);
+    writeFileSync(patch, files.map((f) => `diff --git a/${f} b/${f}\n`).join(""));
+    const subject = { case: c, role: "implement", outcome: "done", cost_usd: 0.05, wall_seconds: 20, review_findings: null, patch, answer: null, source: dir } as const;
+    const { score, reason } = MEASURES.scope(subject) as Grade;
+    return { case: c.id, role: "implement", outcome: "done", checks_passed: true, cost_usd: 0.05, wall_seconds: 20, scores: [{ scorer: "scope", score, reason }] };
+  });
+}
+
+const SCOPE = [{ name: "scope", measure: "scope" }];
+
+test("replaying #127's and #133's recorded patches through compare passes: case 61's drift stays among the files it accepts", () => {
+  for (const [pr, { before, after }] of Object.entries(RECORDED)) {
+    const [row] = compare(SCOPE, implementRuns(before), implementRuns(after));
+    assert.deepEqual([row.before, row.after, row.regressed], [1, 1, false], pr);
+  }
+});
+
+test("a seeded patch that changes a file far outside the case's files is blocked, alone or beside the right file", () => {
+  const before = implementRuns({ 52: [IN[52]], 60: [IN[60]], 61: [IN[61]] });
+  for (const seeded of [{ 52: ["biome.json"] }, { 52: [IN[52], "biome.json"] }, { 61: [IN[61], ".github/workflows/benchmark.yml"] }]) {
+    const after = implementRuns({ 52: [IN[52]], 60: [IN[60]], 61: [IN[61]], ...seeded });
+    const [row] = compare(SCOPE, before, after);
+    assert.equal(row.regressed, true, JSON.stringify(seeded));
+    assert.deepEqual(row.allowed, { op: ">=", value: 1 });
+  }
 });
