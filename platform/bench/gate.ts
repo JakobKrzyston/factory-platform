@@ -32,6 +32,11 @@ export const RULES: Record<string, { better: "higher" | "lower" | null; toleranc
   // An agent's cost moves between two runs of the same version, so a little more is allowed before it counts
   // (docs/notes/23-benchmark-gate.md).
   cost: { better: "lower", tolerance: 0.25 },
+  // The judged measures (#130). Each tolerance is the drop of the benchmark mean between two runs with no change that
+  // 99 in 100 resampled pairs of recorded answers stayed within, rounded up: 17.5% for decision, 10.5% for outcome
+  // (docs/notes/130-outcome-scorer.md).
+  decision: { better: "higher", tolerance: 0.2 },
+  outcome: { better: "higher", tolerance: 0.15 },
   // Fewer is better on a diff the factory implemented, but not on a review-only case, whose diff holds known defects
   // (factories/code/scorers/findings/scorer.md).
   findings: { better: null, tolerance: 0 },

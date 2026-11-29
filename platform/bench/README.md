@@ -23,7 +23,7 @@ total                                                    $0.11  60s
 
 ## What a case gives the harness
 
-From `benchmark/<id>/case.md` (`cases.ts`), it reads `issue`, `pr`, `base_sha`, `role`, `stages` and the `## Issue` snapshot. The snapshot's first line, without leading `#`s, is the issue's title. The rest is its body, unwrapped from the code fence TL-14 puts around it, and the section runs to `## Expected outcome`, so the issue's own headings stay in it. `files` and `checks` are for the scorers (TL-16). The expected outcome is for a person: no scorer reads it yet.
+From `benchmark/<id>/case.md` (`cases.ts`), it reads `issue`, `pr`, `base_sha`, `role`, `stages` and the `## Issue` snapshot. The snapshot's first line, without leading `#`s, is the issue's title. The rest is its body, unwrapped from the code fence TL-14 puts around it, and the section runs to `## Expected outcome`, so the issue's own headings stay in it. `files`, `checks` and the `## Expected outcome` section are for the scorers (TL-16, #130): the `decision` and `outcome` judges grade a triage, spec or review answer against the expected outcome.
 
 ## Scoring
 
