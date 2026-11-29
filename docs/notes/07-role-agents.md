@@ -62,6 +62,7 @@ Decisions:
     - Implement with a stub `claude` against factory-sample#3: it got the stop hook, its prompt held the skill and the template, and with no changes it opened no PR.
     - A real spec run ($0.06), then a real review of factory-sample#6's branch through the `gh` shim ($0.04). The review posted three findings in TL-9's `## Findings` format. Its row had `review_findings` 3, `pr` 6 and `head_sha` null.
   - **Found, not fixed here:** sandboxed Bash cannot run `git`, because the home directory, and with it `~/.gitconfig`, is denied. The spec agent's `git ls-files` failed, and its next Bash call was refused, so it guessed file paths with Read and said in the spec that it could not find the code. The earlier live spec run did not hit this. That makes it variance in tool choice, but it affects every role that reads the repository. Left for its own ticket (rule 2).
+    - Fixed by #101: the agent's environment sets `GIT_CONFIG_GLOBAL=/dev/null` and an empty global excludes file. Its `pnpm bench code` tables for `main` and the branch were not run in the implementing sandbox (no network or real `claude`), so this note has no before and after numbers.
 - Not checked before merge: the chain on real runners. `issues` workflows run only from the default branch, and the `factory` environment deploys from `main` only. That includes whether a label the App adds starts the next workflow run. GitHub says events from an App token do, unlike `GITHUB_TOKEN`, but it has not been seen here.
 
 ## What the numbers said

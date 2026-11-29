@@ -393,6 +393,7 @@ STATUS=0
   exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
 ' "$TIME_LIMIT_SECONDS" \
   env -i PATH="$PATH" HOME="$HOME" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=/dev/null \
   claude -p \
     --setting-sources "" --strict-mcp-config --no-session-persistence \
     --model "$MODEL" --max-budget-usd "$BUDGET_USD" \
