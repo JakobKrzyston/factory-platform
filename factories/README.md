@@ -55,6 +55,7 @@ description: Queued for the factory. Adding this label starts the triage agent.
 | `label` | yes | The label that starts the run. It starts with `factory:`, the queue's prefix, because an issue carries one `factory:*` label at a time and moving it removes the others. No two triggers in a factory share a label. |
 | `agent` | yes | The agent the run starts: a folder under `agents/` holding an `agent.md`. |
 | `next` | yes | The label the issue moves to when the agent succeeds: another trigger's `label`, which starts that trigger's agent, or `factory:in-review`, where a human takes over. Following `next` from any trigger must reach `factory:in-review` without looping, so every chain ends with a human. |
+| `rework` | no | Only on a trigger whose agent has the `review` contract: the label a review with `blocking` findings sends the issue to, another trigger's `label` whose agent has the `pull-request` contract, so its pull request is continued. The queue does this at most `MAX_REWORK` (2) times per issue, a cap in `platform/queue/queue.ts` that a definition cannot raise; after that the issue goes to `factory:needs-human`. Following `next` for the loop check never follows `rework`. |
 | `color` | yes | The label's colour on GitHub, six hex digits, quoted. |
 | `description` | yes | The label's description on GitHub. |
 

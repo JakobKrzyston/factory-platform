@@ -53,7 +53,26 @@ test("a valid factory has no problems", () => {
   assert.deepEqual(validateFactory(write(demo())), []);
 });
 
+/** The demo factory with a review trigger after build, whose rework goes to `rework`. */
+const withReview = (rework: string, extra: Record<string, string> = {}): Record<string, string> => ({
+  "agents/check/agent.md": agent("review"),
+  "triggers/build/trigger.yaml": trigger("factory:build", "build", "factory:check"),
+  "triggers/check/trigger.yaml": `${trigger("factory:check", "check", END)}rework: ${rework}\n`,
+  "triggers/check/comment.md": "Reviewed.\n",
+  ...extra,
+});
+
+test("a review trigger's rework to a pull-request agent's trigger is valid", () => {
+  assert.deepEqual(validateFactory(write(demo(withReview("factory:build")))), []);
+});
+
 const broken: [string, Record<string, string>, RegExp][] = [
+  [
+    "rework on a trigger whose agent is not a review agent",
+    withReview("factory:build", { "triggers/go/trigger.yaml": `${trigger("factory:go", "plan", "factory:build")}rework: factory:build\n` }),
+    /triggers\/go: rework is only for a review agent's trigger, but plan has contract note/,
+  ],
+  ["a rework naming a trigger that is not a pull-request agent's", withReview("factory:go"), /rework must name a pull-request agent's trigger, but factory:go runs plan/],
   ["a directory with no factory.yaml", { "factory.yaml": "" }, /has no factory\.yaml/],
   ["a foreman that is not the entry trigger's agent", { "factory.yaml": "repositories: [o/r]\nforeman: build\n" }, /the foreman is build/],
   ["a trigger naming an agent that does not exist", { "triggers/build/trigger.yaml": trigger("factory:build", "ghost", END) }, /calls ghost, which has no agents\/ghost\/agent\.md/],

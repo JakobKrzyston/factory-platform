@@ -3,5 +3,6 @@ on: label
 label: factory:review
 agent: review
 next: factory:in-review
+rework: factory:implement
 color: "D4C5F9"
 description: A pull request is open. Adding this label starts the review agent.

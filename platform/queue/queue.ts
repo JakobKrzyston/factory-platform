@@ -23,6 +23,13 @@ import { END, type Factory, readFactories, route, type Trigger } from "../factor
 import { dwell } from "./dwell";
 import { statusCommand } from "./status";
 
+/** How many times the queue sends one issue back to implement after a blocking review. It lives here, not in
+ *  a definition, so a factory cannot raise it. */
+export const MAX_REWORK = 2;
+
+/** The first line of the comment that records one round of rework; the queue counts these. */
+export const REWORK_MARKER = "<!-- factory:rework -->";
+
 /** The states every factory shares. The labels that start agents are each factory's triggers. */
 export const STATES = {
   "factory:in-progress": { color: "FBCA04", description: "A factory agent is working on this issue." },
@@ -120,14 +127,26 @@ export function setState(repo: string, issue: string, to: string, commentFile?: 
   for (const name of remove) gh(["api", "--method", "DELETE", `${path}/labels/${encodeURIComponent(name)}`, "--silent"]);
 }
 
+/** Counts the rounds of rework an issue has had: its comments that start with the marker line and were written
+ *  by a Bot, so a person cannot forge one.
+ *
+ *  Args:
+ *    comments: the issue's comments, as the REST API returns them.
+ *  Returns: how many are marker comments from a Bot. */
+export function countReworks(comments: { body?: string | null; user?: { type?: string } | null }[]): number {
+  return comments.filter((c) => c.user?.type === "Bot" && (c.body ?? "").split("\n")[0].trimEnd() === REWORK_MARKER).length;
+}
+
 /** Words what a run did, and picks the state it leaves the issue in.
  *
  *  Args:
  *    factory: the factory the run belongs to.
  *    trigger: the trigger that started it.
- *    code: run-issue.sh's exit status: 0 done, 3 a question, 4 a PR whose description is incomplete, else failed.
- *    output: what run-issue.sh printed.
+ *    code: run-issue.sh's exit status: 0 done, 3 a question, 4 a PR whose description is incomplete,
+ *      5 a review with blocking findings, else failed.
+ *    output: what run-issue.sh printed; for code 5, the pull request URL, then the blocking count.
  *    runUrl: the Actions run, for the comment's link.
+ *    reworks: how many times this issue has already been sent back.
  *  Returns: the label to move the issue to and the comment to post first. */
 export function report(
   factory: Factory,
@@ -135,6 +154,7 @@ export function report(
   code: number,
   output: string,
   runUrl: string,
+  reworks: number,
 ): { to: string; comment: string } {
   const lines = output.replace(/\n$/, "").split("\n");
   if (code === 0) {
@@ -163,6 +183,25 @@ export function report(
       "",
       `Fill in the missing sections on the pull request, then add \`${trigger.next}\`${next ? ` to start the ${next.agent} agent` : ""}, or merge it. Or close the pull request and add \`${trigger.label}\` to run again. [Run log](${runUrl})`,
     ];
+    return { to: "factory:needs-human", comment: `${comment.join("\n")}\n` };
+  }
+  if (code === 5) {
+    if (trigger.rework && reworks < MAX_REWORK) {
+      const count = lines[1] ?? "";
+      const comment = [
+        REWORK_MARKER,
+        "",
+        `The review raised ${count ? `${count} ` : ""}blocking finding${count === "1" ? "" : "s"} on ${lines[0]}, so it goes back to the implement agent. [Run log](${runUrl})`,
+        "",
+        `This is rework ${reworks + 1} of ${MAX_REWORK}.`,
+      ];
+      return { to: trigger.rework, comment: `${comment.join("\n")}\n` };
+    }
+    const why = trigger.rework
+      ? `The review still has blocking findings on ${lines[0]} after ${MAX_REWORK} rounds of rework.`
+      : `The review has blocking findings on ${lines[0]}, and this factory has no rework trigger.`;
+    const again = trigger.rework ?? "factory:implement";
+    const comment = [why, "", `A person decides: fix it, merge it, or add \`${again}\` for another round. [Run log](${runUrl})`];
     return { to: "factory:needs-human", comment: `${comment.join("\n")}\n` };
   }
   return {
@@ -235,7 +274,9 @@ async function main(argv: string[]): Promise<void> {
     const factory = readFactories().find((f) => f.name === factoryName);
     const trigger = factory?.triggers.find((t) => t.name === triggerName);
     if (factory && trigger) {
-      const { to, comment } = report(factory, trigger, Number(code), readFileSync(outputFile, "utf8"), runUrl);
+      // The count lives in the issue's timeline, like every other queue state.
+      const comments = JSON.parse(gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments`])).flat();
+      const { to, comment } = report(factory, trigger, Number(code), readFileSync(outputFile, "utf8"), runUrl, countReworks(comments));
       const dir = mkdtempSync(join(tmpdir(), "factory-report-"));
       try {
         writeFileSync(join(dir, "comment.md"), comment);

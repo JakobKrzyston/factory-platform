@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { END, type Factory, readFactories, type Trigger } from "../factory/factory";
-import { claimRefusal, labelChanges, mergedFactoryPr, moveRefusal, report } from "./queue";
+import { MAX_REWORK, claimRefusal, countReworks, labelChanges, mergedFactoryPr, moveRefusal, report } from "./queue";
 
 test("a transition swaps the old factory label for the new one and keeps other labels", () => {
   assert.deepEqual(labelChanges(["bug", "factory:ready"], "factory:in-progress"), {
@@ -60,12 +60,21 @@ test("an issue is done only when the factory's own pull request for it merged", 
 });
 
 // A factory of the test's own, so the queue's wording is tested apart from any factory in factories/ (TL-18).
-const trigger = (name: string, label: string, agent: string, next: string, comment: string, question: string | null = null): Trigger => ({
+const trigger = (
+  name: string,
+  label: string,
+  agent: string,
+  next: string,
+  comment: string,
+  question: string | null = null,
+  rework: string | null = null,
+): Trigger => ({
   name,
   on: "label",
   label,
   agent,
   next,
+  rework,
   color: "0E8A16",
   description: `Starts ${agent}.`,
   comment,
@@ -85,45 +94,45 @@ const demo: Factory = { name: "demo", repositories: ["o/r"], foreman: "plan", ag
 const RUN = "https://github.com/o/r/actions/runs/1";
 
 test("a success posts the trigger's comment, with the output and run filled in, and moves to its next label", () => {
-  assert.deepEqual(report(demo, go, 0, "Small docs fix.\n", RUN), {
+  assert.deepEqual(report(demo, go, 0, "Small docs fix.\n", RUN, 0), {
     to: "factory:build",
     comment: `**Plan**\n\nSmall docs fix.\n\n_The plan agent. [Run log](${RUN})_\n`,
   });
-  assert.deepEqual(report(demo, build, 0, "https://github.com/o/r/pull/2\n", RUN), {
+  assert.deepEqual(report(demo, build, 0, "https://github.com/o/r/pull/2\n", RUN, 0), {
     to: "factory:check",
     comment: `The build agent opened https://github.com/o/r/pull/2. [Run log](${RUN})\n`,
   });
 });
 
 test("the last trigger's success hands the issue to a human", () => {
-  assert.equal(report(demo, check, 0, "https://github.com/o/r/pull/2", RUN).to, END);
+  assert.equal(report(demo, check, 0, "https://github.com/o/r/pull/2", RUN, 0).to, END);
 });
 
 test("output that looks like a placeholder is posted as written", () => {
-  assert.match(report(demo, check, 0, "see {run_url}", RUN).comment, /^see \{run_url\}\n/);
+  assert.match(report(demo, check, 0, "see {run_url}", RUN, 0).comment, /^see \{run_url\}\n/);
 });
 
 test("a question is quoted, says which label to add again, and adds the trigger's question.md if it has one", () => {
-  const plan = report(demo, go, 3, "Which file?\n\nOr both?\n", RUN);
+  const plan = report(demo, go, 3, "Which file?\n\nOr both?\n", RUN, 0);
   assert.equal(plan.to, "factory:needs-human");
   assert.equal(
     plan.comment,
     `The factory's plan agent stopped to ask a question:\n\n> Which file?\n> \n> Or both?\n\nAnswer in a comment here, then add \`factory:go\` again. [Run log](${RUN})\n`,
   );
-  const built = report(demo, build, 3, "Which file?\n", RUN).comment;
+  const built = report(demo, build, 3, "Which file?\n", RUN, 0).comment;
   assert.match(built, /add `factory:build` again/);
   assert.match(built, /\n\nIf your answer changes the plan, add `factory:go` instead\.\n$/);
 });
 
 test("an incomplete description lists what is missing and names the next trigger", () => {
-  const { to, comment } = report(demo, build, 4, "https://github.com/o/r/pull/2\nno Risk section\nno Evidence\n", RUN);
+  const { to, comment } = report(demo, build, 4, "https://github.com/o/r/pull/2\nno Risk section\nno Evidence\n", RUN, 0);
   assert.equal(to, "factory:needs-human");
   assert.match(comment, /^The build agent opened https:\/\/github.com\/o\/r\/pull\/2, but its description is not ready for review:\n\n- no Risk section\n- no Evidence\n\n/);
   assert.match(comment, /add `factory:check` to start the check agent, or merge it\. Or close the pull request and add `factory:build` to run again\./);
 });
 
 test("any other exit is a failure that says which label retries it", () => {
-  assert.deepEqual(report(demo, go, 1, "", RUN), {
+  assert.deepEqual(report(demo, go, 1, "", RUN, 0), {
     to: "factory:needs-human",
     comment: `The factory's plan agent failed (exit 1). See the [run log](${RUN}), then add \`factory:go\` to try this step again.\n`,
   });
@@ -137,4 +146,48 @@ test("factory.yml names no trigger's label outside its comments: which labels st
   for (const factory of readFactories()) {
     for (const { label } of factory.triggers) assert.ok(!workflow.includes(label), `factory.yml names ${label}`);
   }
+});
+
+const reviewer = trigger("review", "factory:review", "review", END, "{output}\n", null, "factory:build");
+const PR = "https://github.com/o/r/pull/2";
+
+test("a blocking review goes back to the rework label, marked, until MAX_REWORK rounds are used", () => {
+  assert.equal(MAX_REWORK, 2);
+  for (const reworks of [0, 1]) {
+    const { to, comment } = report(demo, reviewer, 5, `${PR}\n3\n`, RUN, reworks);
+    assert.equal(to, "factory:build");
+    assert.equal(comment.split("\n")[0], "<!-- factory:rework -->");
+    assert.match(comment, /raised 3 blocking findings on https:\/\/github.com\/o\/r\/pull\/2/);
+    assert.ok(comment.includes(RUN));
+    assert.match(comment, new RegExp(`rework ${reworks + 1} of 2`));
+  }
+  const last = report(demo, reviewer, 5, `${PR}\n1\n`, RUN, 2);
+  assert.equal(last.to, "factory:needs-human");
+  assert.match(last.comment, /still has blocking findings.* after 2 rounds of rework/);
+  assert.ok(last.comment.includes(PR));
+  assert.match(last.comment, /fix it, merge it, or add `factory:build` for another round/);
+  assert.doesNotMatch(last.comment, /factory:rework/);
+});
+
+test("a blocking review in a factory with no rework trigger goes to a human", () => {
+  const { to, comment } = report(demo, check, 5, `${PR}\n1\n`, RUN, 0);
+  assert.equal(to, "factory:needs-human");
+  assert.match(comment, /no rework trigger/);
+  assert.ok(comment.includes(PR));
+});
+
+test("only comments from a Bot that start with the marker count as rework rounds", () => {
+  const marker = "<!-- factory:rework -->\n\nThe review raised 1 blocking finding.";
+  assert.equal(
+    countReworks([
+      { body: marker, user: { type: "Bot" } },
+      { body: marker, user: { type: "User" } },
+      { body: `quoting ${marker}`, user: { type: "Bot" } },
+      { body: "<!-- factory:spec -->", user: { type: "Bot" } },
+      { body: marker, user: null },
+      { body: null, user: { type: "Bot" } },
+      { body: marker, user: { type: "Bot" } },
+    ]),
+    2,
+  );
 });

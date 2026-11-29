@@ -6,8 +6,8 @@
  *      appends one entry to the draft per human review comment on PRs merged since the date (default:
  *      7 days ago) that is not already in rules.md, rejected.md or the draft
  *  pnpm standards check-review <review.md>
- *      prints "<findings> findings, <cited> citing a rule"; exits 1 unless every finding cites a rule in
- *      rules.md, or `no rule`
+ *      prints "<findings> findings, <cited> citing a rule, <blocking> blocking"; exits 1 unless every
+ *      finding cites a rule in rules.md, or `no rule`, and has a severity
  *  tsx platform/standards/standards.ts review-hook <gates.jsonl>
  *      the review role's Stop hook (scripts/run-issue.sh): refuses to let the agent finish while check-review
  *      would fail, and appends each attempt to the log
@@ -43,7 +43,9 @@ export type ReviewComment = {
 };
 
 /** One finding from a review, with the rule it cites (`no rule` when none applies). */
-export type Finding = { rule: string; text: string };
+export type Finding = { rule: string; severity: string; text: string };
+
+export const SEVERITIES = ["blocking", "should fix", "nit"];
 
 /** GitHub's web UI saves bodies with \r\n; everything here splits on \n. */
 function unixLines(text: string): string {
@@ -166,7 +168,8 @@ const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/;
  *    review: the review agent's output.
  *    rules: the rules it may cite.
  *  Returns: the findings, and one error per problem: a missing, repeated or empty section, a finding with no
- *  `[R-n]` or `[no rule]` tag, or a tag naming a rule that does not exist. */
+ *  `[R-n]` or `[no rule]` tag, a tag naming a rule that does not exist, or a finding whose severity (the text
+ *  between the dash after its location and the next colon) is not `blocking`, `should fix` or `nit`. */
 export function checkReview(review: string, rules: Rule[]): { findings: Finding[]; errors: string[] } {
   const known = new Set(rules.map((rule) => rule.id));
   const findings: Finding[] = [];
@@ -217,7 +220,12 @@ export function checkReview(review: string, rules: Rule[]): { findings: Finding[
     }
     const [, rule, text] = tagged;
     if (rule !== "no rule" && !known.has(rule)) errors.push(`cites ${rule}, which is not in ${RULES_PATH}: ${line.trim()}`);
-    findings.push({ rule, text });
+    // `path:line — severity: ...`: the location has colons, so the severity follows the dash after it.
+    const severity = text.match(/^\S+\s+[-–—]\s+([^:]*):/)?.[1].trim().toLowerCase() ?? "";
+    if (!SEVERITIES.includes(severity)) {
+      errors.push(`finding has no severity (\`path:line — blocking|should fix|nit: ...\`): ${line.trim()}`);
+    }
+    findings.push({ rule, severity, text });
   }
   close();
 
@@ -245,7 +253,7 @@ export function reviewVerdict(
   const message = [
     "Citation gate: your last message is posted as the review, and its findings do not all cite a standing rule, so you cannot finish yet.",
     ...errors.map((error) => `- ${error}`),
-    "Write the whole review again as your last message. Every list item under its one `## Findings` heading is a finding and starts with `[R-n]` or `[no rule]`; put further detail in indented prose, not nested bullets. With no findings, the section is `None.`",
+    "Write the whole review again as your last message. Every list item under its one `## Findings` heading is a finding and starts with `[R-n]` or `[no rule]` and reads `path:line — blocking|should fix|nit: ...`; put further detail in indented prose, not nested bullets. With no findings, the section is `None.`",
   ].join("\n");
   return { passed: false, block: true, message };
 }
@@ -326,7 +334,7 @@ if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
     await collect(args);
   } else if (command === "check-review" && args.length === 1) {
     const { findings, errors } = checkReview(readFileSync(args[0], "utf8"), rules());
-    console.log(`${findings.length} findings, ${findings.filter((finding) => finding.rule !== "no rule").length} citing a rule`);
+    console.log(`${findings.length} findings, ${findings.filter((finding) => finding.rule !== "no rule").length} citing a rule, ${findings.filter((finding) => finding.severity === "blocking").length} blocking`);
     for (const error of errors) console.error(error);
     process.exit(errors.length ? 1 : 0);
   } else if (command === "review-hook" && args.length === 1) {
