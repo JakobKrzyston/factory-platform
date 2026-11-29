@@ -16,6 +16,8 @@ export interface Requirement {
   userVisible?: boolean;
   productNote?: string;
   acceptance: string[];
+  /** Checks only the owner can run after merge; rendered under `## After merge (owner)`. */
+  afterMerge?: string[];
 }
 
 export interface Outcome {

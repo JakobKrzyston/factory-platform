@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 
 import { OUTCOMES } from "../docs/roadmap";
+import { renderIssueBody } from "./issue-body";
 
 const repo = process.argv[2] ?? "JakobKrzyston/factory-platform";
 
@@ -21,18 +22,7 @@ for (const o of OUTCOMES) {
       console.log(`skip  ${title}`);
       continue;
     }
-    const body = [
-      `**Outcome:** ${o.key} — ${o.title}`,
-      `**Type:** ${r.workType} · **Team:** ${r.team} · **Target:** ${r.target}`,
-      "",
-      r.description,
-      "",
-      "**Acceptance**",
-      "",
-      ...r.acceptance.map((a) => `- [ ] ${a}`),
-      "",
-      `PRs for this issue should say \`Implements ${r.key}\` so Throughline reconciles them.`,
-    ].join("\n");
+    const body = renderIssueBody(o, r);
     gh(
       ["api", `repos/${repo}/issues`, "--input", "-", "--jq", ".number"],
       JSON.stringify({ title, body, labels: ["requirement", r.workType, o.key.toLowerCase()] }),
