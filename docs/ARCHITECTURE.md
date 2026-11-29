@@ -196,7 +196,9 @@ Following Warp's layout: a resource's name is its path, exactly one agent per fa
 - **Fewer fields than first sketched.** No `name`, because the folder is the name and the run log records it. No `defaults` (model, harness), because every `agent.md` must set its model and there is one harness; a field nothing reads would only drift. `trigger.yaml` gained `color` and `description`, because `queue setup` creates the trigger labels and their GitHub descriptions should not change.
 - **A subset of YAML, read without a dependency.** `key: value` lines, quoted values and `[a, b]` lists are all the files need, the same shape `agent.md` already uses, and a 20-line reader keeps each error message naming the file. A YAML 1.2 parser reads them the same, so TL-20 can use one.
 
-Not yet: triggers other than a label (a schedule, a PR opened) are an `on` value nothing accepts yet.
+A trigger is either a label trigger or a schedule trigger (`on: schedule`, `every: day|week`). A schedule trigger only opens an issue and adds a label to it, with `pnpm queue tick`; the label queue does the rest, so the run log, comments, `needs-human` and the one-run-per-issue rule are unchanged. The label must be added by the App's token, not `GITHUB_TOKEN`, whose events start no workflow.
+
+Not yet: a workflow that runs `queue tick` on a timer, and triggers on other events (a PR opened) are an `on` value nothing accepts yet.
 
 Tested by: `platform/factory/factory.test.ts` and `platform/queue/queue.test.ts`; the benchmark comparison of the refs before and after (`docs/notes/17-factory-directory.md`) once TL-15's replay harness exists. TL-19 made a second factory, `factories/docs/`, by copying; nothing outside `factories/` had to change for it to run (`docs/notes/19-second-factory.md`).
 

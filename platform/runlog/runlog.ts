@@ -242,7 +242,7 @@ const USAGE = `usage:
   runlog.ts finish <id> <done|needs_human|failed> [run-dir]
   runlog.ts rework <owner/repo> <issue>`;
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, ...args] = process.argv.slice(2);
   const valid =
     (command === "start" && (args.length === 7 || (args.length === 8 && args[7] === "benchmark"))) ||

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { END, parseSettings, readFactory, route } from "./factory";
+import { END, isLabelTrigger, isScheduleTrigger, parseSettings, readFactory, route } from "./factory";
 
 test("settings are key: value lines, with comments, quoted values and flow lists", () => {
   const settings = parseSettings('# a comment\nforeman: triage\n\ncolor: "5319E7"\nrepositories: [a/b, "c/d"]\n', "f.yaml");
@@ -53,13 +53,13 @@ test("a factory's name is its folder, and its triggers carry their comment and q
   assert.equal(factory.name, "demo");
   assert.deepEqual(factory.agents, ["build", "plan"]);
   assert.deepEqual(
-    factory.triggers.map(({ name, label, agent, next, question }) => ({ name, label, agent, next, question })),
+    factory.triggers.filter(isLabelTrigger).map(({ name, label, agent, next, question }) => ({ name, label, agent, next, question })),
     [
       { name: "build", label: "factory:build", agent: "build", next: END, question: "Or add `factory:go`.\n" },
       { name: "go", label: "factory:go", agent: "plan", next: "factory:build", question: null },
     ],
   );
-  assert.equal(factory.triggers[1].comment, "Planned: {output}\n");
+  assert.equal(factory.triggers.filter(isLabelTrigger)[1].comment, "Planned: {output}\n");
 });
 
 test("a missing or unknown field is refused", () => {
@@ -70,8 +70,8 @@ test("a missing or unknown field is refused", () => {
     /unknown fields: model/,
   );
   assert.throws(
-    () => readFactory(write(demo({ "triggers/go/trigger.yaml": trigger("factory:go", "plan", "factory:build").replace("on: label", "on: schedule") }))),
-    /on must be label/,
+    () => readFactory(write(demo({ "triggers/go/trigger.yaml": trigger("factory:go", "plan", "factory:build").replace("on: label", "on: webhook") }))),
+    /on must be label or schedule/,
   );
   assert.throws(() => readFactory(write(demo({ "triggers/go/comment.md": "" }))), /has no comment.md/);
 });
@@ -115,18 +115,53 @@ test("the foreman is the agent of the one trigger no other leads to", () => {
 });
 
 test("rework is null when absent, and read when it names another trigger's label", () => {
-  assert.equal(readFactory(write(demo())).triggers[0].rework, null);
+  assert.equal(readFactory(write(demo())).triggers.filter(isLabelTrigger)[0].rework, null);
   const withRework = (rework: string) =>
     demo({
       "triggers/build/trigger.yaml": trigger("factory:build", "build", "factory:check"),
       "triggers/check/trigger.yaml": `${trigger("factory:check", "build", END)}rework: ${rework}\n`,
       "triggers/check/comment.md": "x",
     });
-  const check = readFactory(write(withRework("factory:build"))).triggers.find((t) => t.name === "check");
+  const check = readFactory(write(withRework("factory:build"))).triggers.filter(isLabelTrigger).find((t) => t.name === "check");
   assert.equal(check?.rework, "factory:build");
   // Following next still ends at a human: rework is not followed.
   assert.throws(() => readFactory(write(withRework("factory:nowhere"))), /trigger check sends rework to factory:nowhere, which is not another trigger's label/);
   assert.throws(() => readFactory(write(withRework("factory:check"))), /sends rework to its own label/);
+});
+
+const scheduled = (changes: Record<string, string> = {}) =>
+  demo({
+    "triggers/weekly/trigger.yaml": "on: schedule\nevery: week\nlabel: factory:go\ntitle: Weekly check\n",
+    "triggers/weekly/issue.md": "Check the docs.\n",
+    ...changes,
+  });
+
+test("a schedule trigger is read, and neither route, the entry count nor the foreman see it", () => {
+  const factory = readFactory(write(scheduled()));
+  const found = factory.triggers.filter(isScheduleTrigger);
+  assert.deepEqual(found, [
+    { name: "weekly", on: "schedule", every: "week", label: "factory:go", title: "Weekly check", issue: "Check the docs.\n" },
+  ]);
+  assert.equal(route([factory], "o/r", "factory:go")?.trigger.name, "go");
+  assert.equal(factory.foreman, "plan");
+  // Two schedule triggers may name one label.
+  const two = scheduled({ "triggers/daily/trigger.yaml": "on: schedule\nevery: day\nlabel: factory:go\ntitle: Daily\n", "triggers/daily/issue.md": "x" });
+  assert.equal(readFactory(write(two)).triggers.filter(isScheduleTrigger).length, 2);
+});
+
+test("a schedule trigger with a bad every, an unknown label, no issue.md, or fields it cannot have is refused", () => {
+  const yaml = (extra: string) => `on: schedule\nevery: week\nlabel: factory:go\ntitle: Weekly check\n${extra}`;
+  const refused = (changes: Record<string, string>, message: RegExp) =>
+    assert.throws(() => readFactory(write(scheduled(changes))), message);
+  refused({ "triggers/weekly/trigger.yaml": yaml("").replace("week", "month") }, /triggers\/weekly\/trigger.yaml: every must be day or week, not month/);
+  refused({ "triggers/weekly/trigger.yaml": yaml("").replace("factory:go", "factory:nowhere") }, /weekly\/trigger.yaml: label factory:nowhere is not the label of a label trigger/);
+  refused({ "triggers/weekly/issue.md": "" }, /weekly\/issue.md: a schedule trigger needs an issue.md/);
+  refused({ "triggers/weekly/issue.md": " \n\n" }, /weekly\/issue.md: is empty/);
+  refused({ "triggers/weekly/trigger.yaml": yaml("agent: plan\n") }, /unknown fields: agent/);
+  refused({ "triggers/weekly/trigger.yaml": yaml("next: factory:build\n") }, /unknown fields: next/);
+  refused({ "triggers/weekly/comment.md": "x" }, /weekly\/comment.md: a schedule trigger has no comment.md/);
+  refused({ "triggers/weekly/question.md": "x" }, /weekly\/question.md: a schedule trigger has no question.md/);
+  refused({ "triggers/weekly/trigger.yaml": yaml("").replace("title: Weekly check\n", "") }, /title must be a value/);
 });
 
 test("a label routes to the trigger of the factory serving that repository", () => {

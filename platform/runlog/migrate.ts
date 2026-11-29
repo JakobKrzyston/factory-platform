@@ -73,7 +73,7 @@ export async function migratePostgres(url: string): Promise<string[]> {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const url = process.env.DATABASE_URL;
   const applied = url ? await migratePostgres(url) : migrateSqlite(DEFAULT_SQLITE_PATH);
   const target = url ? "Postgres (DATABASE_URL)" : DEFAULT_SQLITE_PATH;

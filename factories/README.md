@@ -51,7 +51,7 @@ description: Queued for the factory. Adding this label starts the triage agent.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `on` | yes | What starts the run. Only `label` so far: a label added to an issue. |
+| `on` | yes | What starts the run: `label`, a label added to an issue. The other kind, `schedule`, is described below. |
 | `label` | yes | The label that starts the run. It starts with `factory:`, the queue's prefix, because an issue carries one `factory:*` label at a time and moving it removes the others. No two triggers in a factory share a label. |
 | `agent` | yes | The agent the run starts: a folder under `agents/` holding an `agent.md`. |
 | `next` | yes | The label the issue moves to when the agent succeeds: another trigger's `label`, which starts that trigger's agent, or `factory:in-review`, where a human takes over. Following `next` from any trigger must reach `factory:in-review` without looping, so every chain ends with a human. |
@@ -60,6 +60,27 @@ description: Queued for the factory. Adding this label starts the triage agent.
 | `description` | yes | The label's description on GitHub. |
 
 The trigger's name is its folder. `pnpm queue route` gives the workflow the factory, trigger and agent a label starts, and `pnpm queue report` reads the trigger's two Markdown files to word the run's comment.
+
+### A schedule trigger
+
+A schedule trigger starts a factory with nobody adding a label. It does one thing: `pnpm queue tick` opens an issue and adds a label to it. Everything after that is the label queue, so the run log, the comments, `needs-human` and the one-run-per-issue rule apply unchanged.
+
+```yaml
+# triggers/weekly/trigger.yaml
+on: schedule
+every: week
+label: factory:drift
+title: Weekly documentation drift check
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `on` | yes | `schedule`. |
+| `every` | yes | `day` or `week`. A week trigger fires on Mondays, UTC. There is no cron syntax. |
+| `label` | yes | The label added to the new issue. It must be the `label` of a label trigger in the same factory, which then starts its agent. Two schedule triggers may name the same label. |
+| `title` | yes | The new issue's title. The date is appended: `Weekly documentation drift check (2026-11-30)`. A trigger whose `title` is the start of an open issue's title does not open another, so a loop whose last issue is still open does not pile up. |
+
+`triggers/<trigger>/issue.md` beside it is the body of the issue it opens, and must not be empty. A schedule trigger has no `agent`, `next`, `color`, `description` or `comment.md`. It takes no part in the foreman rule or the chains, and `pnpm queue route` ignores it.
 
 ## triggers/&lt;trigger&gt;/comment.md
 
