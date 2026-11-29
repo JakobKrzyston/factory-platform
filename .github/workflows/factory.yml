@@ -119,6 +119,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FACTORY_BOT: ${{ steps.app.outputs.app-slug }}[bot]
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # For grouping distress lines (TL-33). run-issue.sh starts the agent with env -i, so like
+          # DATABASE_URL it reaches the platform's own calls and never the agent.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         # report posts a comment, then moves the issue: on success to the trigger's next label, whose run reads that
         # comment; on a question (3), an incomplete PR description (4, TL-8) or a failure to needs-human.
         run: |
@@ -149,6 +152,7 @@ jobs:
         if: always() && steps.claim.outputs.claimed == 'true' && steps.agent.outcome != 'skipped'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: pnpm exec tsx platform/runlog/runlog.ts finish "$RUN_LOG_ID" failed .runlog/runs/*/
 
       - uses: actions/upload-artifact@v7
