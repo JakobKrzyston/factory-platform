@@ -13,7 +13,13 @@ factory:ready ──triage──▶ factory:spec ──spec──▶ factory:imp
                                               factory:needs-human   question, failure, timeout, or a PR missing its risk or
                                                                     evidence, with a comment saying which; a human answers or
                                                                     fixes it and re-adds the label of the role that stopped
+
+ rework: a review with `blocking` findings (exit 5) sends the issue back,
+ factory:review ──blocking, at most MAX_REWORK = 2 times per issue──▶ factory:implement
+ (the third blocking review goes to factory:needs-human instead)
 ```
+
+The review agent marks each finding `blocking`, `should fix` or `nit`. When `scripts/run-issue.sh` posts a review with at least one `blocking` finding it exits 5, printing the pull request's URL and then the number of blocking findings. `queue report` then moves the issue to the review trigger's `rework` label (`factory:implement`; `factories/README.md`) with a comment that starts with the line `<!-- factory:rework -->` and says which round it is, and the implement run that follows continues the same pull request (#90). `MAX_REWORK` is in `queue.ts`, not in the definition, so a factory cannot raise it. `queue report` counts the rounds so far as the issue's comments that start with the marker and were written by a Bot, so the count lives in the issue's timeline and a person cannot forge it. Once `MAX_REWORK` rounds are used, or when the trigger has no `rework`, the issue goes to `needs-human` with a comment linking the pull request: a person fixes it, merges it, or adds `factory:implement` for another round. A review with only `should fix` and `nit` findings, or none, goes to `in-review` as before. A replay (`REPLAY`) exits 0, so the benchmark does not loop.
 
 The chain is the code factory's triggers: each `trigger.yaml` names its label, its agent and the label its success moves to (`factories/README.md`). Each role's definition is `factories/code/agents/<role>/agent.md`. The queue itself knows only the states every factory shares, `STATES` in `queue.ts`: `in-progress`, `in-review`, `needs-human` and `done`. `platform/factory/` refuses a factory whose chain does not end at `in-review`.
 

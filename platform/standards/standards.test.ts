@@ -2,7 +2,7 @@
  *  review's Stop hook. Run: pnpm test */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -159,8 +159,8 @@ test("a review whose findings each cite a known rule or `no rule` passes", () =>
   ].join("\n");
   assert.deepEqual(checkReview(review, rules), {
     findings: [
-      { rule: "R-1", text: "`.env:1` — blocking: adds an API key to the repository." },
-      { rule: "no rule", text: "`queue.ts:40` — should fix: reads the label before the claim." },
+      { rule: "R-1", severity: "blocking", text: "`.env:1` — blocking: adds an API key to the repository." },
+      { rule: "no rule", severity: "should fix", text: "`queue.ts:40` — should fix: reads the label before the claim." },
     ],
     errors: [],
   });
@@ -171,7 +171,7 @@ test("a review with no findings says None. and passes", () => {
 });
 
 test("a finding that cites no rule, or a rule that does not exist, fails", () => {
-  const { errors } = checkReview("## Findings\n- `a.ts:1` is wrong\n- [R-7] `b.ts:2` is wrong\n- [R1] `c.ts:3`\n", rules);
+  const { errors } = checkReview("## Findings\n- `a.ts:1` is wrong\n- [R-7] `b.ts:2` — nit: wrong\n- [R1] `c.ts:3` — nit: x\n", rules);
   assert.equal(errors.length, 3);
   assert.match(errors[0], /not a finding/);
   assert.match(errors[1], /cites R-7, which is not in standards\/rules\.md/);
@@ -179,7 +179,7 @@ test("a finding that cites no rule, or a rule that does not exist, fails", () =>
 });
 
 test("a nested bullet is a finding of its own and must cite a rule", () => {
-  const { errors } = checkReview("## Findings\n- [no rule] several problems:\n  - `a.ts:1` uncited\n  * [R-1] `b.ts:2` cited\n", rules);
+  const { errors } = checkReview("## Findings\n- [no rule] `s.ts:1` — nit: several problems:\n  - `a.ts:1` uncited\n  * [R-1] `b.ts:2` — nit: cited\n", rules);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /not a finding.*`a\.ts:1` uncited/);
 });
@@ -188,6 +188,41 @@ test("a second Findings section is refused, so uncited findings cannot hide in i
   const { errors } = checkReview("## Findings\n- [R-1] fine\n\n## Findings\n- `a.ts` uncited\n", rules);
   assert.ok(errors.some((error) => /2 `## Findings` sections/.test(error)));
   assert.ok(errors.some((error) => /not a finding.*uncited/.test(error)));
+});
+
+test("each severity is read with a hyphen, an en dash or an em dash", () => {
+  for (const dash of ["-", "–", "—"]) {
+    for (const severity of ["blocking", "should fix", "nit"]) {
+      const { findings, errors } = checkReview(`## Findings\n- [R-1] \`a.ts:1\` ${dash} ${severity}: text.\n`, rules);
+      assert.deepEqual(errors, [], `${dash} ${severity}`);
+      assert.equal(findings[0].severity, severity);
+    }
+  }
+});
+
+test("a finding with no severity, no colon after it, or an unknown one is an error naming the finding", () => {
+  for (const finding of ["`a.ts:1` — text without a colon", "`a.ts:1` text: no dash", "`a.ts:1` — urgent: unknown", "`a.ts:1` — : empty"]) {
+    const { errors } = checkReview(`## Findings\n- [R-1] ${finding}\n`, rules);
+    assert.equal(errors.length, 1, finding);
+    assert.match(errors[0], /no severity/);
+    assert.ok(errors[0].includes(finding), errors[0]);
+    assert.equal(reviewVerdict(`## Findings\n- [R-1] ${finding}\n`, rules, 0).block, true);
+  }
+});
+
+test("check-review prints the blocking count, ignoring the word in a finding's prose, and refuses a missing severity", () => {
+  const dir = mkdtempSync(join(tmpdir(), "check-review-"));
+  const check = (review: string) => {
+    const file = join(dir, "review.md");
+    writeFileSync(file, review);
+    return spawnSync(process.execPath, ["--import", "tsx", "platform/standards/standards.ts", "check-review", file], { encoding: "utf8" });
+  };
+  const ok = check("## Findings\n- [R-1] `a.ts:1` — blocking: a key.\n- [no rule] `b.ts:2` — nit: not blocking: this is blocking prose.\n");
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout.trim(), "2 findings, 1 citing a rule, 1 blocking");
+  const bad = check("## Findings\n- [R-1] `a.ts:1` — worrying: a key.\n");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /no severity.*worrying: a key/);
 });
 
 test("a review with CRLF line endings is checked like one with LF", () => {
@@ -200,8 +235,8 @@ test("text after the findings, a horizontal rule, an h1 or a suffixed heading do
   const ok = (review: string) => assert.deepEqual(checkReview(review, rules).errors, [], review);
   ok("## Findings\n\n- [R-1] `.env:1` — blocking: a key.\n\nOverall: approve once fixed.\n");
   ok("## Findings\n\nNone.\n\n---\n\nReviewed at abc123.\n- a footer list\n");
-  ok("## Findings\n- [R-1] a key\n# Appendix\n- notes\n");
-  ok("## Findings (2)\n- [R-1] a key\n- [no rule] a bug\n");
+  ok("## Findings\n- [R-1] `a.ts:1` — nit: a key\n# Appendix\n- notes\n");
+  ok("## Findings (2)\n- [R-1] `a.ts:1` — nit: a key\n- [no rule] `b.ts:2` — nit: a bug\n");
   ok("## Findings:\nNone.\n");
 });
 
@@ -209,8 +244,8 @@ test("a heading inside a code fence neither ends the section nor starts one", ()
   const fenced = "## Findings\n- [no rule] `a.ts:3` — nit: the example:\n  ```md\n## Findings\n- this line is code\n  ```\n- [R-1] `b.ts:1` — blocking: a key.\n";
   assert.deepEqual(checkReview(fenced, rules), {
     findings: [
-      { rule: "no rule", text: "`a.ts:3` — nit: the example:" },
-      { rule: "R-1", text: "`b.ts:1` — blocking: a key." },
+      { rule: "no rule", severity: "nit", text: "`a.ts:3` — nit: the example:" },
+      { rule: "R-1", severity: "blocking", text: "`b.ts:1` — blocking: a key." },
     ],
     errors: [],
   });

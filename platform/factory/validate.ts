@@ -44,23 +44,40 @@ export function validateFactory(dir: string): string[] {
   const problems: string[] = [];
 
   // One foreman, every trigger names an existing agent, every chain ends with a human.
+  let factory: ReturnType<typeof readFactory> | undefined;
   try {
-    readFactory(dir);
+    factory = readFactory(dir);
   } catch (error) {
     problems.push(message(error));
   }
 
+  const contracts = new Map<string, string>();
   for (const agent of folders(join(dir, "agents"))) {
     const file = join("agents", agent, "agent.md");
     if (!existsSync(join(dir, file))) continue;
     try {
       const { contract } = parseAgent(readFileSync(join(dir, file), "utf8"));
+      contracts.set(agent, contract);
       // run-issue.sh appends it to a pull-request agent's prompt; a missing one would leave that part empty.
       if (contract === "pull-request" && !existsSync(join(dir, "skills/pr-description/SKILL.md"))) {
         problems.push(`${file}: a pull-request agent needs skills/pr-description/SKILL.md, which its gate checks against`);
       }
     } catch (error) {
       problems.push(`${file}: ${message(error)}`);
+    }
+  }
+
+  // Rework sends a review's blocking findings to the agent that opened the pull request.
+  for (const trigger of factory?.triggers ?? []) {
+    if (trigger.rework === null) continue;
+    const own = contracts.get(trigger.agent);
+    if (own !== "review") {
+      problems.push(`triggers/${trigger.name}: rework is only for a review agent's trigger, but ${trigger.agent} has contract ${own ?? "unknown"}`);
+    }
+    const target = factory?.triggers.find((t) => t.label === trigger.rework);
+    const targetContract = target ? contracts.get(target.agent) : undefined;
+    if (target && targetContract !== "pull-request") {
+      problems.push(`triggers/${trigger.name}: rework must name a pull-request agent's trigger, but ${trigger.rework} runs ${target.agent}, which has contract ${targetContract ?? "unknown"}`);
     }
   }
 

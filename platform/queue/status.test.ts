@@ -74,7 +74,7 @@ test("markdown has a heading per non-empty section and a link per issue", () => 
 
 test("a question comment from report() shows the question, not its opening sentence", () => {
   const trigger = { agent: "implement", label: "factory:implement" } as Parameters<typeof report>[1];
-  const { comment } = report({} as Parameters<typeof report>[0], trigger, 3, "Should X use Y?\nmore\n", "https://run");
+  const { comment } = report({} as Parameters<typeof report>[0], trigger, 3, "Should X use Y?\nmore\n", "https://run", 0);
   const text = render(status([issue(1, "factory:needs-human", 5, { lastAppComment: comment })], now), false, now);
   assert.equal(text, "Needs you\n  #1 Title 1: for 5m; Should X use Y?");
 });

@@ -33,7 +33,10 @@
 # stdout when it stopped to ask one; 4, from pull-request only, when the PR opened
 # but its description still lacks its risk or evidence after the stop hook gave
 # up refusing it (TL-8), with the PR's URL on the first line of stdout and one
-# problem per line after it; anything else means the agent failed.
+# problem per line after it; 5, from review only, when it posted a review with
+# blocking findings, with the PR's URL on the first line of stdout and the number
+# of blocking findings on the second (a replay exits 0 instead); anything else
+# means the agent failed.
 set -euo pipefail
 
 FACTORY=${FACTORY:-code}
@@ -527,12 +530,14 @@ if [[ $CONTRACT == review ]]; then
     echo "run $RUN_ID: the review's findings do not each cite a standing rule, so it was not posted; see $RUN_DIR/check-review.txt" >&2
     exit 1
   fi
-  # check-review prints "<findings> findings, <cited> citing a rule".
+  # check-review prints "<findings> findings, <cited> citing a rule, <blocking> blocking".
   FINDINGS=${CITATIONS%% *}
+  BLOCKING=${CITATIONS##* citing a rule, }
+  BLOCKING=${BLOCKING%% *}
   # The reviewed commit is reviewed_sha, not head_sha: rework compares the merged
   # head with the commit the implementer handed off.
-  jq --arg pr "$PR_URL" --arg reviewed_sha "$PR_HEAD" --arg findings "$FINDINGS" \
-    '. + {pr: $pr, reviewed_sha: $reviewed_sha, review_findings: ($findings | if . == "" then null else tonumber end)}' \
+  jq --arg pr "$PR_URL" --arg reviewed_sha "$PR_HEAD" --arg findings "$FINDINGS" --arg blocking "$BLOCKING" \
+    '. + {pr: $pr, reviewed_sha: $reviewed_sha, review_findings: ($findings | if . == "" then null else tonumber end), blocking_findings: ($blocking | if test("^[0-9]+$") then tonumber else null end)}' \
     "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
   if [[ -n $REPLAY ]]; then
     OUTCOME=done
@@ -549,6 +554,11 @@ $(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tur
   gh pr comment "$PR_URL" --body-file - <<<"$REVIEW_BODY" >/dev/null
   OUTCOME=done
   echo "$PR_URL"
+  # Blocking findings: the queue sends the issue back to implement (TL-7), told the count on line 2.
+  if [[ $BLOCKING =~ ^[0-9]+$ && $BLOCKING -gt 0 ]]; then
+    echo "$BLOCKING"
+    exit 5
+  fi
   exit 0
 fi
 

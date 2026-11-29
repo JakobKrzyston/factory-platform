@@ -19,6 +19,8 @@ export type Trigger = {
   label: string;
   agent: string;
   next: string;
+  /** The label a blocking review sends the issue back to, or null. Following `next` never follows it. */
+  rework: string | null;
   color: string;
   description: string;
   /** comment.md: the success comment, with `{output}` and `{run_url}` filled in. */
@@ -77,7 +79,8 @@ function readSettings(file: string, keys: { string: string[]; list?: string[] })
     if (!Array.isArray(value) || value.length === 0) throw new Error(`${file}: ${key} must be a list such as [a, b]`);
     return value;
   };
-  return { string, list };
+  const optional = (key: string): string | null => (settings.has(key) ? string(key) : null);
+  return { string, list, optional };
 }
 
 function folders(dir: string): string[] {
@@ -90,7 +93,7 @@ function folders(dir: string): string[] {
 
 function readTrigger(dir: string): Trigger {
   const file = join(dir, "trigger.yaml");
-  const { string } = readSettings(file, { string: ["on", "label", "agent", "next", "color", "description"] });
+  const { string, optional } = readSettings(file, { string: ["on", "label", "agent", "next", "color", "description", "rework"] });
   if (string("on") !== "label") throw new Error(`${file}: on must be label, the only kind of trigger so far`);
   const label = string("label");
   if (!label.startsWith("factory:")) throw new Error(`${file}: label must start with factory:, the queue's prefix`);
@@ -105,6 +108,7 @@ function readTrigger(dir: string): Trigger {
     label,
     agent: string("agent"),
     next: string("next"),
+    rework: optional("rework"),
     color,
     description: string("description"),
     comment: readFileSync(comment, "utf8"),
@@ -137,6 +141,10 @@ export function readFactory(dir: string): Factory {
     if (trigger.next !== END && !byLabel.has(trigger.next)) {
       throw new Error(`${name}: trigger ${trigger.name} moves to ${trigger.next}, which is neither a trigger's label nor ${END}`);
     }
+    if (trigger.rework !== null && !byLabel.has(trigger.rework)) {
+      throw new Error(`${name}: trigger ${trigger.name} sends rework to ${trigger.rework}, which is not another trigger's label`);
+    }
+    if (trigger.rework === trigger.label) throw new Error(`${name}: trigger ${trigger.name} sends rework to its own label ${trigger.label}`);
     // Every chain ends with a human: following next from any trigger must reach END.
     const seen = new Set<string>();
     for (let at: Trigger | undefined = trigger; at; at = byLabel.get(at.next)) {

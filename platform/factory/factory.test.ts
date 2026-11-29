@@ -114,6 +114,21 @@ test("the foreman is the agent of the one trigger no other leads to", () => {
   );
 });
 
+test("rework is null when absent, and read when it names another trigger's label", () => {
+  assert.equal(readFactory(write(demo())).triggers[0].rework, null);
+  const withRework = (rework: string) =>
+    demo({
+      "triggers/build/trigger.yaml": trigger("factory:build", "build", "factory:check"),
+      "triggers/check/trigger.yaml": `${trigger("factory:check", "build", END)}rework: ${rework}\n`,
+      "triggers/check/comment.md": "x",
+    });
+  const check = readFactory(write(withRework("factory:build"))).triggers.find((t) => t.name === "check");
+  assert.equal(check?.rework, "factory:build");
+  // Following next still ends at a human: rework is not followed.
+  assert.throws(() => readFactory(write(withRework("factory:nowhere"))), /trigger check sends rework to factory:nowhere, which is not another trigger's label/);
+  assert.throws(() => readFactory(write(withRework("factory:check"))), /sends rework to its own label/);
+});
+
 test("a label routes to the trigger of the factory serving that repository", () => {
   const factory = readFactory(write(demo()));
   assert.equal(route([factory], "o/r", "factory:build")?.trigger.agent, "build");
