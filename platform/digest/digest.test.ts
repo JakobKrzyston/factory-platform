@@ -112,6 +112,26 @@ test("the links gate refuses a link the platform did not fetch, even a feed's ow
   assert.deepEqual(digestProblems(linked, many), [`there are ${MAX_LINKS + 1} distinct links; at most ${MAX_LINKS} are allowed`]);
 });
 
+test("the links gate refuses a link however it is written: case, scheme, www, bare host, relative, reference, HTML or encoded", () => {
+  for (const message of [
+    "HTTPS://evil.test/p",
+    "ftp://evil.test/p",
+    "www.evil.test",
+    "arxiv.org/abs/9v9",
+    "[x](//evil.test/p)",
+    "[x](mailto:a@evil.test)",
+    "[x](docs/PLAN.md)",
+    "[x][1]\n\n[1]: other/page",
+    '<a href="other/page">x</a>',
+    "&#104;ttps://evil.test/p",
+  ]) {
+    assert.notDeepEqual(digestProblems(message, SOURCES), [], message);
+  }
+  // What the prompt asks for is not a link: a file, a line of a script, a stage, a version.
+  assert.deepEqual(digestProblems("Bears on `scripts/run-issue.sh:120`, .github/workflows/factory.yml, docs/ARCHITECTURE.md, TL-9 and 2.1.322.", SOURCES), []);
+  assert.deepEqual(digestProblems("[x][1]\n\n[1]: https://arxiv.org/abs/1v1", SOURCES), []);
+});
+
 test("the Stop hook blocks a bad digest until MAX_BLOCKS, and passes a good one or a question", () => {
   const bad = digestVerdict("https://made.up/paper", SOURCES, 0);
   assert.equal(bad.block, true);

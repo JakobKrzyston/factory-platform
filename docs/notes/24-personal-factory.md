@@ -10,7 +10,7 @@ Definitions alone were not enough. The first platform assumption that failed was
 
 - A seventh contract, `digest`, and an agent setting, `sources`, that only a `digest` agent may have and that it must have (`platform/agents/agent.ts`).
 - `platform/digest/digest.ts` fetches each feed before the clone and outside the sandbox, reads RSS or Atom with no new dependency, keeps the last 7 days and at most 100 items a feed, and writes the items into the prompt as outside data. A feed that fails ends the run before an agent starts.
-- A links gate: the Stop hook and the check after the run refuse a digest that links to anything the platform did not fetch, or to more than 10 things. An unattended digest's likeliest harm is a confident link to a paper that does not exist, so that is the guard (rule 3).
+- A links gate: the Stop hook and the check after the run refuse a digest that links to anything the platform did not fetch, or to more than 10 things. An unattended digest's likeliest harm is a confident link to a paper that does not exist, so that is the guard (rule 3). As first merged (#153) it matched only lower-case `http://` and `https://`, so `www.evil.test`, `HTTPS://...`, `[x](//evil.test/p)` and a bare `arxiv.org/abs/...` passed. A probe after the merge found that, and the gate now reads a link however it is written.
 - `factories/personal/` itself: one agent, `Read` only, Sonnet, $1 and 600 s, and two triggers, a weekly schedule and `factory:digest`, whose `next` is `factory:in-review`.
 
 The queue, the workflows, the run log and its schema, the validator and the schedule needed no change.
@@ -33,7 +33,7 @@ Held, and still shaped by pull requests. Recorded, not changed:
 | `done` means the factory's PR merged | `queue done`, `factory.yml`'s `done` job | A digest issue a person closes keeps `factory:in-review`, as the maintenance factory's issues already do. The step logs `not done` and fails nothing. |
 | Every chain ends at `factory:in-review` | `platform/factory/factory.ts` | It works: the review is a person reading the digest. The issue must be closed, or the next Monday's tick opens nothing, since a schedule trigger skips a title that is still open. |
 | The run log's measures are about pull requests (`pr`, `checks_passed`, `review_findings`, `rework`) | `platform/runlog/`, dashboard, `platform/meta/` | A digest row has cost, tokens, time, outcome and distress, and nothing else. The meta-agent's candidate metrics are all pull-request rates, so it never targets this factory. |
-| Every run clones the repository and installs its dependencies | `run-issue.sh` | The digest reads four files and pays for a full clone and `pnpm install`. Not measured yet. |
+| Every run clones the repository and installs its dependencies | `run-issue.sh` | The prompt names five files to read, and the run pays for a full clone and `pnpm install`. Not measured yet. |
 
 ## What the numbers said
 
