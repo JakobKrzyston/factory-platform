@@ -321,11 +321,11 @@ test(
     }
 
     // A spec with `None: <why>` or no section runs as today, and run.json and the gate say which (#89).
-    const lastRun = (file: string) => {
+    const lastRunDir = () => {
       const runs = join(root, ".runlog/runs");
-      const newest = readdirSync(runs).map((d) => join(runs, d)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1) as string;
-      return JSON.parse(readFileSync(join(newest, file), "utf8"));
+      return readdirSync(runs).map((d) => join(runs, d)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1) as string;
     };
+    const lastRun = (file: string) => JSON.parse(readFileSync(join(lastRunDir(), file), "utf8"));
     const noneSpec = replay("build", "", {}, "", "## Verification\nNone: nothing can tell.\n");
     assert.equal(noneSpec.status, 0, noneSpec.stderr);
     assert.deepEqual(lastRun("run.json").verification, { none: "nothing can tell." });
@@ -351,14 +351,35 @@ test(
         assert.deepEqual(lastRun("run.json").verification, { command: "true", base_exit: 0 });
         // A command that fails on the base lets the agent start, and run.json and gate.json record it. It sees no
         // secret of the script's (ANTHROPIC_API_KEY is set), and what it writes on the base stays out of the PR.
-        const command = 'touch leftover.txt; test -f replayed.txt || test -n "$ANTHROPIC_API_KEY"';
+        const command = 'echo marker-on-stderr >&2; touch leftover.txt; test -f replayed.txt || test -n "$ANTHROPIC_API_KEY"';
         const failing = replay("build", "", {}, "", `## Verification\n\`\`\`sh\n${command}\n\`\`\`\n`);
         assert.equal(failing.status, 0, failing.stderr);
-        assert.deepEqual(lastRun("run.json").verification, { command, base_exit: 1, head_exit: null });
+        assert.deepEqual(lastRun("run.json").verification, { command, base_exit: 1, base_output: "marker-on-stderr\n", head_exit: null });
         assert.equal(lastRun("gate.json").verification, command);
         const runs = join(root, ".runlog/runs");
         const newest = readdirSync(runs).map((d) => join(runs, d)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1) as string;
         assert.doesNotMatch(readFileSync(join(newest, "changes.patch"), "utf8"), /leftover\.txt/);
+        // The base run's output reaches the implement agent's prompt, with the command and the exit code.
+        const prompt = readFileSync(join(newest, "prompt.md"), "utf8");
+        assert.match(prompt, /failed on the untouched base, with exit code 1/);
+        assert.match(prompt, /```text\nmarker-on-stderr\n\n```/);
+        assert.ok(prompt.includes(command));
+
+        // A command that crashes on the base still starts the agent, and the crash is in the prompt.
+        const crashing = replay("build", "", {}, "", "## Verification\n```sh\nnode -e \"throw new Error('boom')\"\n```\n");
+        assert.equal(crashing.status, 0, crashing.stderr);
+        assert.match(lastRun("run.json").verification.base_output, /boom/);
+        assert.match(readFileSync(join(lastRunDir(), "prompt.md"), "utf8"), /boom/);
+
+        // A command that fails with no output has an empty base_output.
+        const quiet = replay("build", "", {}, "", "## Verification\n```sh\nexit 1\n```\n");
+        assert.equal(quiet.status, 0, quiet.stderr);
+        assert.equal(lastRun("run.json").verification.base_output, "");
+
+        // A spec with no command has no verification section in the prompt.
+        const noneAgain = replay("build", "", {}, "", "## Verification\nNone: nothing can tell.\n");
+        assert.equal(noneAgain.status, 0, noneAgain.stderr);
+        assert.doesNotMatch(readFileSync(join(lastRunDir(), "prompt.md"), "utf8"), /verification command failed/);
       },
     );
 
