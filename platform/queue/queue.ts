@@ -11,6 +11,7 @@
  *  pnpm queue done <owner/repo> <issue>                  moves a closed issue to done if the factory's PR merged
  *  pnpm queue dwell <owner/repo> <issue|--all>           records how long the issue waited in each state (dwell.ts)
  *  pnpm queue status <owner/repo> [--markdown]           lists the open work waiting on a person (read-only)
+ *  pnpm queue digest <owner/repo> [--dry-run]            posts that list to the "Waiting on you" issue (digest.ts)
  *  pnpm queue tick <owner/repo> [--date YYYY-MM-DD]      opens an issue for each schedule trigger due that day (UTC, today by default) and labels it
  *
  *  Needs `gh` signed in: as a repo admin for setup, as the factory App otherwise. For `tick` the workflow must put
@@ -32,6 +33,7 @@ import {
   route,
   type ScheduleTrigger,
 } from "../factory/factory";
+import { digestCommand } from "./digest";
 import { dwell } from "./dwell";
 import { statusCommand } from "./status";
 
@@ -319,9 +321,12 @@ function setup(repo: string): void {
 
 async function main(argv: string[]): Promise<void> {
   const markdown = argv.includes("--markdown");
+  const dryRun = argv.includes("--dry-run");
   const dateAt = argv.indexOf("--date");
   const dateArg = dateAt === -1 ? undefined : argv[dateAt + 1];
-  const args = argv.filter((arg, i) => arg !== "--markdown" && !(dateAt !== -1 && (i === dateAt || i === dateAt + 1)));
+  const args = argv.filter(
+    (arg, i) => arg !== "--markdown" && arg !== "--dry-run" && !(dateAt !== -1 && (i === dateAt || i === dateAt + 1)),
+  );
   const [command, repo, issue] = args;
   if (command === "tick" && repo) {
     const date = dateAt === -1 ? new Date().toISOString().slice(0, 10) : dateArg;
@@ -334,6 +339,10 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === "status" && repo) {
     statusCommand(repo, markdown);
+    return;
+  }
+  if (command === "digest" && repo) {
+    digestCommand(repo, dryRun);
     return;
   }
   if (command === "setup" && repo) {
@@ -392,7 +401,7 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   console.error(
-    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown] | tick <owner/repo> [--date YYYY-MM-DD]",
+    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown] | digest <owner/repo> [--dry-run] | tick <owner/repo> [--date YYYY-MM-DD]",
   );
   process.exit(2);
 }
