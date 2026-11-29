@@ -53,7 +53,7 @@ Each is argued in full, with what was rejected, in [`docs/ARCHITECTURE.md`](docs
 
 | Decision | Why |
 | --- | --- |
-| **Humans merge.** Two rulesets on `main` and a factory GitHub App with no approve or merge rights. | Automated review is advice. `pnpm check-merge-gate` proves the App is refused. |
+| **Humans merge.** Two rulesets on `main` and a factory GitHub App with no approve or merge rights. | Automated review cannot approve, but its `blocking` finding holds a factory PR until the owner overrides it (TL-34). `pnpm check-merge-gate` proves the App is refused. |
 | **The queue is GitHub issue labels.** | State is visible in the issue timeline and needs no service to run. |
 | **A run is one confined agent.** Temporary clone, OS sandbox, no network, no git or GitHub access; the script commits and opens the PR. | Nobody is there to answer a permission prompt, and the output lands in a public PR. |
 | **Guidance plus gates.** Prompts and skills make good output likely; Stop hooks make bad output impossible to hand in. | Hooks run outside the model, so they cannot be talked out of. |

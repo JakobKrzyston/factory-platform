@@ -1,0 +1,58 @@
+# The review gate on factory pull requests (TL-34, platform/gates/review-status.ts). It sets the `review` commit
+# status on a PR's head, which main's green-checks ruleset requires: pending until the factory's review of the
+# newest commit the factory pushed has posted, failure while that review has a `blocking` finding, success
+# otherwise. A PR the factory did not open gets success at once. The owner overrides with a comment whose first
+# line is `/review-override <commit>`.
+#
+# It runs again on every push and on every PR comment, since the factory posts its review as a comment (the App's
+# comments start workflows; GITHUB_TOKEN's do not). Both events run main's workflow on main's checkout, and no PR
+# code runs: the script only reads the PR, its commits and its comments through the API.
+#
+# A status, not a check, for the reason benchmark.yml gives: a pull_request_target or issue_comment run's check
+# belongs to main's latest commit, not the PR's head. GITHUB_TOKEN sets it, because the factory App has no Commit
+# statuses permission (TL-10).
+name: Review gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created, edited, deleted]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  statuses: write
+# Each run reads the PR afresh, so a newer one makes a running one moot.
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Set the status
+        run: pnpm exec tsx platform/gates/review-status.ts "$REPO" "$PR"
+      # A run that broke must not leave an earlier success standing on this head.
+      - name: Mark the head errored
+        if: failure()
+        run: |
+          sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          gh api "repos/$REPO/statuses/$sha" -f state=error -f context=review \
+            -f description="The review gate could not run: see the run" -f target_url="$RUN_URL" > /dev/null
