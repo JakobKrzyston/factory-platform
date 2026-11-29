@@ -42,7 +42,7 @@ Each run is `pnpm bench-gate` on this Mac, from this branch's checkout at `a997c
 
 Both runs ended `needs_human`. The merge-base's triage of this case ran again in the next probe and ended `done`, at $0.00231 against $0.00359 the first time. That is a 36% spread with no change at all, so on a one-case run the 25% cost tolerance would flag noise. Across the whole benchmark, the spec, implement and review runs, at 3 to 8 cents, dominate the mean. 25% is a starting value, to revisit once real meta-PRs give a spread. A triage run's outcome on this case also changes from run to run, and nothing grades it yet.
 
-**A broken model, on a triage-only case, passes.** `model: no-such-model`, `--case 55`. After: `failed` in 2s, cost 0. Verdict `ok`, exit 0. That is the gap above.
+**A broken model, on a triage-only case, passes.** `model: no-such-model`, `--case 55`. After: `failed` in 2s, cost 0. Verdict `ok`, exit 0: the gap above. With the newly-failed-run rule, the same probe at `f502ed0` is blocked (exit 1, "55-chain-ends-in-review triage failed"), with `cost` still `ok`.
 
 **The same broken model, on a case with a full chain, is blocked.** `--case 52` (triage, spec, implement, review), exit 1, $0.14 and 60 seconds of agent time. Before, all four stages ended `done` and implement's patch passed the case's checks. After, triage failed in 2 seconds, so the case ended there:
 
