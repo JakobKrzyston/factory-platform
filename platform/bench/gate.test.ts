@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { MEASURES, readScorers } from "../scorers/scorers";
 import type { Result } from "./bench";
-import { RULES, compare, gate, metaChange } from "./gate";
+import { RULES, compare, gate, metaChange, newFailures } from "./gate";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -167,6 +167,32 @@ test("a seeded regression is blocked by the gate: a meta-PR whose head fails a c
   assert.deepEqual([passed.blocked, passed.summary], [false, "passed"]);
   assert.match(passed.comment ?? "", /## Benchmark gate: passed/);
   assert.deepEqual(readScorers(join(root, "factories/code/scorers")), SCORERS);
+});
+
+test("a broken last stage is blocked: a review that failed after reports a cost of 0 and loses only ungated findings", async () => {
+  const root = repo();
+  branch(root, "broken-review", { "factories/code/agents/implement/agent.md": "Implement.\nmodel: none\n" });
+  const mergeBase = sh(root, "rev-parse", "main");
+  const broken = results(1, 0.2);
+  broken[1] = { ...broken[1], outcome: "failed", cost_usd: 0, scores: [{ scorer: "cost", score: 0, reason: "" }] };
+  // The scorers alone pass it: cost went down, and findings is not gated.
+  assert.ok(compare(SCORERS, results(1, 0.2), broken).every((row) => !row.regressed));
+
+  const result = await gate(root, "main", "broken-review", [], 10, async (_r, _f, ref) => (ref === mergeBase ? results(1, 0.2) : broken));
+  assert.equal(result.blocked, true);
+  assert.equal(result.summary, "blocked: factories/code 52-stage-labels-test review failed");
+  assert.match(result.comment ?? "", /## Benchmark gate: blocked/);
+  assert.match(result.comment ?? "", /### factories\/code: blocked/);
+  assert.ok((result.comment ?? "").includes("- **Failed after but not before:** 52-stage-labels-test review."));
+});
+
+test("newFailures counts only a run that ran and did not fail before", () => {
+  const run = (role: string, outcome: string): Result => ({ case: "c", role, outcome, checks_passed: null, cost_usd: 0, wall_seconds: 1, scores: [] });
+  const before = [run("triage", "done"), run("spec", "needs_human"), run("implement", "failed"), run("review", "skipped")];
+  const after = [run("triage", "failed"), run("spec", "failed"), run("implement", "failed"), run("review", "failed"), run("extra", "failed")];
+  assert.deepEqual(newFailures(before, after), ["c triage", "c spec"]);
+  // A question after a done is not a failure: triage's outcome on one case changed from run to run with no change.
+  assert.deepEqual(newFailures([run("triage", "done")], [run("triage", "needs_human")]), []);
 });
 
 test("the gate benchmarks nothing and comments nothing on a PR that is not a meta-PR", async () => {
