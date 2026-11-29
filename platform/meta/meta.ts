@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { parseAgent } from "../agents/agent";
+import { ROLE as CROSS_REVIEW_ROLE } from "../crossreview/crossreview";
 import { type Distress, type Run, readDistress, readRuns } from "../dashboard/dashboard";
 import { openRunLog } from "../runlog/runlog";
 import { type Scope, scopeProblems } from "./scope";
@@ -61,7 +62,8 @@ export function measure(runs: Run[]): Measured[] {
   for (const factory of [...new Set(runs.map((r) => r.factory))].sort()) {
     const own = runs.filter((r) => r.factory === factory);
     const checks = own.flatMap((r) => (r.checks_passed === null ? [] : [r.checks_passed]));
-    const reviews = own.flatMap((r) => (r.review_findings === null ? [] : [r.review_findings === 0]));
+    // The cross-family review (#113) is not this factory's review, and its prompt is not the meta agent's to change.
+    const reviews = own.flatMap((r) => (r.review_findings === null || r.role === CROSS_REVIEW_ROLE ? [] : [r.review_findings === 0]));
     // rework is set on every run of a PR, so one value per PR, as the dashboard counts it.
     const rework = [...new Map(own.filter((r) => r.pr !== null && r.rework !== null).map((r) => [`${r.repo}#${r.pr}`, r.rework])).values()];
     const add = (metric: MetricKey, outcomes: (boolean | null)[], badIs: boolean) => {

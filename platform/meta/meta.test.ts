@@ -57,6 +57,8 @@ test("measure gives each factory's checks and review pass rates per run and its 
     run({ role: "review", review_findings: 0 }),
     run({ role: "review", review_findings: 3 }),
     run({ role: "review", review_findings: 1 }),
+    // The cross-family review (#113) is not the factory's review, so its findings never count.
+    run({ role: "review-xf", review_findings: 5 }),
     // Two runs of one PR carry its rework once.
     run({ pr: 1, rework: true }),
     run({ role: "review", pr: 1, rework: true }),

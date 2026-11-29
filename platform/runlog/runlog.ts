@@ -148,9 +148,14 @@ export function measure(transcript: string): Measurements {
  *    status: `done`, `needs_human` or `failed`.
  *    runDir: run-issue.sh's .runlog/runs/<run-id>/, read for transcript.jsonl and run.json when present. A review
  *      run's run.json carries `review_findings`.
+ *    reported: the measurements of a run that has no Claude Code transcript, such as the cross-family review
+ *      (#113), used instead of runDir's.
  *  Returns: true if this call ended the row, false if it had already ended or another call ended it first.
  *  Raises: if there is no row with this id. */
-export async function finishRun(db: RunLog, id: string, status: string, runDir?: string): Promise<boolean> {
+/** What a run without a transcript measured itself (#113). */
+export type Reported = { input_tokens: number; output_tokens: number; cost_usd: number; pr: number; review_findings: number };
+
+export async function finishRun(db: RunLog, id: string, status: string, runDir?: string, reported?: Reported): Promise<boolean> {
   const [row] = await db.query("SELECT status, started_at FROM runs WHERE id = ?", [id]);
   if (!row) throw new Error(`no run log row with id ${id}`);
   const file = (name: string) => (runDir && existsSync(join(runDir, name)) ? readFileSync(join(runDir, name), "utf8") : "");
@@ -167,10 +172,13 @@ export async function finishRun(db: RunLog, id: string, status: string, runDir?:
   }
   if (row.status !== "running") return false;
 
-  const m = measure(transcript);
+  const m = reported
+    ? { ...reported, model: null, cache_read_tokens: null, cache_write_tokens: null }
+    : measure(transcript);
   const run: { checks_passed?: boolean; pr?: string; head_sha?: string; review_findings?: number } = JSON.parse(
     file("run.json") || "{}",
   );
+  const pr = reported?.pr ?? (run.pr ? Number(run.pr.split("/").at(-1)) : null);
   const endedAt = new Date();
   const wallSeconds = Math.round((endedAt.getTime() - new Date(row.started_at as string).getTime()) / 1000);
 
@@ -184,7 +192,7 @@ export async function finishRun(db: RunLog, id: string, status: string, runDir?:
       endedAt.toISOString(),
       wallSeconds,
       m.model,
-      run.pr ? Number(run.pr.split("/").at(-1)) : null,
+      pr,
       run.head_sha ?? null,
       m.input_tokens,
       m.output_tokens,
@@ -192,7 +200,7 @@ export async function finishRun(db: RunLog, id: string, status: string, runDir?:
       m.cache_write_tokens,
       m.cost_usd,
       run.checks_passed ?? null,
-      run.review_findings ?? null,
+      reported?.review_findings ?? run.review_findings ?? null,
       id,
     ],
   );
