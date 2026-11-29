@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ROLE as CROSS_REVIEW_ROLE } from "../crossreview/crossreview";
+import { AREA_IDS, UNSORTED } from "../distress/areas";
 import { DEFAULT_SQLITE_PATH } from "../runlog/migrate";
 import { type RunLog, openRunLog } from "../runlog/runlog";
 import { formatScore } from "../scorers/scorers";
@@ -107,14 +108,14 @@ export async function readWaits(db: RunLog): Promise<Wait[]> {
 }
 
 /** One distress line (#87) with the run that wrote it. */
-export type Distress = { started_at: Date; seq: number; factory: string; role: string; issue: number; benchmark: boolean; text: string };
+export type Distress = { started_at: Date; seq: number; factory: string; role: string; issue: number; benchmark: boolean; text: string; area: string };
 
 /** Reads every distress line with its run.
  *  Args: db: the run log.
  *  Returns: the lines, unordered; distressSection orders them. */
 export async function readDistress(db: RunLog): Promise<Distress[]> {
   const rows = await db.query(
-    "SELECT r.started_at, d.seq, r.factory, r.role, r.issue, r.benchmark, d.text FROM distress d JOIN runs r ON r.id = d.run_id",
+    "SELECT r.started_at, d.seq, r.factory, r.role, r.issue, r.benchmark, d.text, x.answer FROM distress d JOIN runs r ON r.id = d.run_id LEFT JOIN decisions x ON x.run_id = d.run_id AND x.seq = d.seq",
   );
   return rows.map((r) => ({
     started_at: new Date(r.started_at as string | Date),
@@ -124,6 +125,7 @@ export async function readDistress(db: RunLog): Promise<Distress[]> {
     issue: Number(r.issue),
     benchmark: Boolean(r.benchmark),
     text: r.text as string,
+    area: typeof r.answer === "string" && AREA_IDS.includes(r.answer) ? r.answer : UNSORTED,
   }));
 }
 
@@ -332,10 +334,10 @@ function waitsSection(waits: Wait[]): string {
 ${body}</section>`;
 }
 
-const DISTRESS_SHOWN = 50;
-
-/** What agents said got in the way: the newest lines of production runs, then the benchmark runs' lines in a
- *  collapsed table. Ties sort in code, not SQL, so the page does not depend on the database's collation. */
+/** What agents said got in the way, grouped by platform area (TL-33): per week (UTC), a count per area, then each
+ *  area's lines. A line with no decision is `unsorted`, and no line is hidden. Production runs come first, then the
+ *  benchmark runs' in a collapsed block. Ties sort in code, not SQL, so the page does not depend on the database's
+ *  collation. */
 function distressSection(lines: Distress[]): string {
   const newest = (rows: Distress[]) =>
     [...rows].sort(
@@ -346,18 +348,35 @@ function distressSection(lines: Distress[]): string {
         a.seq - b.seq,
     );
   const table = (rows: Distress[]) =>
-    `<table class="reasons"><thead><tr><th>Date</th><th>Factory</th><th>Role</th><th>Issue</th><th>Line</th></tr></thead><tbody>${rows
+    `<table class="reasons"><thead><tr><th>Date</th><th>Factory</th><th>Role</th><th>Issue</th><th>Line</th></tr></thead><tbody>${newest(rows)
       .map(
         (d) =>
           `<tr><td>${d.started_at.toISOString().slice(0, 10)}</td><td>${escapeHtml(d.factory)}</td><td>${escapeHtml(d.role)}</td><td>#${d.issue}</td><td>${escapeHtml(d.text)}</td></tr>`,
       )
       .join("")}</tbody></table>`;
-  const production = newest(lines.filter((d) => !d.benchmark)).slice(0, DISTRESS_SHOWN);
-  const benchmark = newest(lines.filter((d) => d.benchmark));
+  const grouped = (rows: Distress[]) => {
+    const areas = [...AREA_IDS, UNSORTED].filter((a) => rows.some((d) => d.area === a));
+    const weeks = [...new Set(rows.map((d) => weekOf(d.started_at)))].sort().reverse();
+    const counts = `<table><thead><tr><th>Week</th>${areas.map((a) => `<th>${escapeHtml(a)}</th>`).join("")}</tr></thead><tbody>${weeks
+      .map(
+        (w) =>
+          `<tr><td>${w}</td>${areas.map((a) => `<td>${rows.filter((d) => d.area === a && weekOf(d.started_at) === w).length || "–"}</td>`).join("")}</tr>`,
+      )
+      .join("")}</tbody></table>`;
+    const lists = areas
+      .map((a) => {
+        const own = rows.filter((d) => d.area === a);
+        return `<details><summary>${escapeHtml(a)} (${own.length})</summary>${table(own)}</details>`;
+      })
+      .join("");
+    return counts + lists;
+  };
+  const production = lines.filter((d) => !d.benchmark);
+  const benchmark = lines.filter((d) => d.benchmark);
   return `<section><h2>Distress</h2>
-<p class="sub">Lines agents wrote starting <code>DISTRESS:</code> about their environment: the ${DISTRESS_SHOWN} newest from production runs.</p>
-${production.length ? table(production) : `<p class="empty">No distress lines from production runs.</p>`}
-${benchmark.length ? `<details><summary>Benchmark runs (${benchmark.length})</summary>${table(benchmark)}</details>` : ""}</section>`;
+<p class="sub">Lines agents wrote starting <code>DISTRESS:</code> about their environment, grouped by platform area: a count per area per week (UTC), then each area's lines. A line the grouping could not place is <code>unsorted</code>.</p>
+${production.length ? grouped(production) : `<p class="empty">No distress lines from production runs.</p>`}
+${benchmark.length ? `<details class="benchmark"><summary>Benchmark runs (${benchmark.length})</summary>${grouped(benchmark)}</details>` : ""}</section>`;
 }
 
 /** The benchmark's scores: per factory, a table with one row per factory version benchmarked, newest first, and

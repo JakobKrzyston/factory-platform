@@ -1,5 +1,5 @@
 /** Writes the run log: a row when a run starts, its outcome and measurements when it ends, and rework when its
- *  PR merges, plus the run's distress lines (#87) when it ends. Exports openRunLog, startRun, finishRun, measure and recordRework; run as a CLI by run-issue.sh
+ *  PR merges, plus the run's distress lines (#87) when it ends, each grouped by platform area (TL-33) when OPENROUTER_API_KEY is set. Exports openRunLog, startRun, finishRun, measure and recordRework; run as a CLI by run-issue.sh
  *  and the factory workflow. Postgres when DATABASE_URL is set, otherwise SQLite in .runlog/.
  *
  *  tsx platform/runlog/runlog.ts start <id> <factory> <role> <factory_sha> <model> <owner/repo> <issue> [benchmark]
@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 
 import { distressLines } from "../distress/distress";
+import { type Grouped, groupLine } from "../distress/group";
 import { gh } from "../queue/queue";
 import { DEFAULT_SQLITE_PATH, migratePostgres, migrateSqlite } from "./migrate";
 
@@ -155,7 +156,14 @@ export function measure(transcript: string): Measurements {
 /** What a run without a transcript measured itself (#113). */
 export type Reported = { input_tokens: number; output_tokens: number; cost_usd: number; pr: number; review_findings: number };
 
-export async function finishRun(db: RunLog, id: string, status: string, runDir?: string, reported?: Reported): Promise<boolean> {
+export async function finishRun(
+  db: RunLog,
+  id: string,
+  status: string,
+  runDir?: string,
+  reported?: Reported,
+  group: (text: string) => Promise<Grouped> = groupLine,
+): Promise<boolean> {
   const [row] = await db.query("SELECT status, started_at FROM runs WHERE id = ?", [id]);
   if (!row) throw new Error(`no run log row with id ${id}`);
   const file = (name: string) => (runDir && existsSync(join(runDir, name)) ? readFileSync(join(runDir, name), "utf8") : "");
@@ -169,6 +177,26 @@ export async function finishRun(db: RunLog, id: string, status: string, runDir?:
     }
   } catch (error) {
     console.error(`run log: could not record the distress lines of ${id}: ${(error as Error).message}`);
+  }
+  // TL-33: group the lines that have no decision row yet. Best effort and bounded by groupLine's timeout: a
+  // failure is reported, never allowed to stop the run's row from ending. Without a key nothing is asked or written,
+  // so a later call with the key groups them.
+  try {
+    const pending = await db.query(
+      "SELECT d.seq, d.text FROM distress d LEFT JOIN decisions x ON x.run_id = d.run_id AND x.seq = d.seq WHERE d.run_id = ? AND x.run_id IS NULL ORDER BY d.seq",
+      [id],
+    );
+    for (const line of pending) {
+      const g = await group(line.text as string);
+      if (!g.called) continue;
+      await db.query(
+        `INSERT INTO decisions (run_id, seq, model, question, answer, probability, confidence, input_tokens, cost_usd, latency_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run_id, seq) DO NOTHING`,
+        [id, Number(line.seq), g.model, g.question, g.answer, g.probability, g.confidence, g.input_tokens, g.cost, Math.round(g.latency_ms)],
+      );
+    }
+  } catch (error) {
+    console.error(`run log: could not group the distress lines of ${id}: ${(error as Error).message}`);
   }
   if (row.status !== "running") return false;
 

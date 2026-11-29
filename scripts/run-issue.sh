@@ -79,8 +79,9 @@ mkdir -p "$ROOT/.runlog/runs"
 RUN_DIR=$(mktemp -d "$ROOT/.runlog/runs/$STAMP-${REPO//\//-}-$NUMBER-XXXXXX")
 RUN_ID=${RUN_DIR##*/}
 RUN_LOG_ID=${RUN_LOG_ID:-$(node -p 'crypto.randomUUID()')}
-# DATABASE_URL, from .env.local or the caller, is passed to the writer only, never to the agent.
-runlog() { (cd "$ROOT" && DATABASE_URL=${DATABASE_URL:-} node_modules/.bin/tsx platform/runlog/runlog.ts "$@"); }
+# DATABASE_URL and OPENROUTER_API_KEY (which groups the distress lines, TL-33), from .env.local or the caller, are
+# passed to the writer only, never to the agent.
+runlog() { (cd "$ROOT" && DATABASE_URL=${DATABASE_URL:-} OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-} node_modules/.bin/tsx platform/runlog/runlog.ts "$@"); }
 
 # A checkout with uncommitted changes is not the committed factory, so its rows
 # must not share the commit's factory_sha: the suffix hashes the tracked changes.

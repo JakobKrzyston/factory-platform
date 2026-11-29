@@ -7,6 +7,9 @@ import { test } from "node:test";
 
 import { type RunLog, finishRun, measure, openRunLog, recordRework, startRun } from "./runlog";
 
+// finishRun groups distress lines when this is set; no test here may reach the network.
+delete process.env.OPENROUTER_API_KEY;
+
 const RUN = {
   id: "github-43061939534-1",
   factory: "code",
@@ -214,6 +217,112 @@ test("a distress line the database refuses does not stop the run's row from endi
   assert.equal(await finishRun(refusing, RUN.id, "done", runDir({ "transcript.jsonl": jsonl(INIT, said, RESULT) })), true);
   const [row] = await db.query("SELECT status FROM runs");
   assert.equal(row.status, "done");
+  await db.close();
+});
+
+// TL-33: grouping. The tests never reach the network: finishRun gets a stub grouper, or the key is unset.
+const GROUPED = {
+  called: true,
+  area: "dontask",
+  model: "typesafe/jev-1.14-20261014",
+  question: "area",
+  answer: "dontask",
+  probability: 0.97,
+  confidence: 0.95,
+  input_tokens: null,
+  cost: 0.00002,
+  latency_ms: 120,
+};
+const twoLines = () =>
+  runDir({
+    "transcript.jsonl": jsonl(
+      INIT,
+      { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "DISTRESS: one\nDISTRESS: two" }] } },
+      RESULT,
+    ),
+  });
+
+test("finishRun groups each distress line once and logs the call; a second finishRun asks nothing", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  const asked: string[] = [];
+  const group = async (text: string) => {
+    asked.push(text);
+    return GROUPED;
+  };
+  const dir = twoLines();
+  assert.equal(await finishRun(db, RUN.id, "done", dir, undefined, group), true);
+  assert.equal(await finishRun(db, RUN.id, "failed", dir, undefined, group), false);
+  assert.deepEqual(asked, ["one", "two"]);
+  const rows = await db.query("SELECT * FROM decisions ORDER BY seq");
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    { ...rows[0] },
+    {
+      run_id: RUN.id,
+      seq: 1,
+      model: "typesafe/jev-1.14-20261014",
+      question: "area",
+      answer: "dontask",
+      probability: 0.97,
+      confidence: 0.95,
+      input_tokens: null,
+      cost_usd: 0.00002,
+      latency_ms: 120,
+    },
+  );
+  await db.close();
+});
+
+test("a failed call is logged as unsorted and not asked again", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  let calls = 0;
+  const group = async () => {
+    calls++;
+    return { ...GROUPED, area: "unsorted", answer: "unsorted", probability: null, confidence: null, cost: null };
+  };
+  const dir = twoLines();
+  await finishRun(db, RUN.id, "done", dir, undefined, group);
+  await finishRun(db, RUN.id, "done", dir, undefined, group);
+  assert.equal(calls, 2);
+  const rows = await db.query("SELECT answer, confidence, cost_usd FROM decisions");
+  assert.deepEqual(rows.map((r) => ({ ...r })), Array(2).fill({ answer: "unsorted", confidence: null, cost_usd: null }));
+  await db.close();
+});
+
+test("a grouper that throws does not stop the run's row from ending", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  const group = async (): Promise<typeof GROUPED> => {
+    throw new Error("boom");
+  };
+  assert.equal(await finishRun(db, RUN.id, "done", twoLines(), undefined, group), true);
+  assert.equal((await db.query("SELECT status FROM runs"))[0].status, "done");
+  assert.equal((await db.query("SELECT * FROM distress")).length, 2);
+  await db.close();
+});
+
+test("with no key, nothing is asked or written, and a later finishRun with the key groups the lines", async () => {
+  const db = await freshLog();
+  await startRun(db, RUN);
+  const dir = twoLines();
+  const before = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => {
+    throw new Error("no request expected");
+  }) as typeof fetch;
+  try {
+    assert.equal(await finishRun(db, RUN.id, "done", dir), true);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (before !== undefined) process.env.OPENROUTER_API_KEY = before;
+  }
+  assert.deepEqual(await db.query("SELECT * FROM decisions"), []);
+  assert.equal((await db.query("SELECT * FROM distress")).length, 2);
+  await finishRun(db, RUN.id, "done", dir, undefined, async () => GROUPED);
+  assert.equal((await db.query("SELECT * FROM decisions")).length, 2);
   await db.close();
 });
 
