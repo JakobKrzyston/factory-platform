@@ -307,3 +307,12 @@ test("the review hook, started as Claude Code starts it, blocks with exit 2 and 
     ],
   );
 });
+
+test("standards.ts and stop-hook.ts import cleanly from node -e, where process.argv[1] is undefined", () => {
+  const root = join(import.meta.dirname, "..", "..");
+  for (const module of ["standards/standards.ts", "gates/stop-hook.ts"]) {
+    const path = join(import.meta.dirname, "..", module);
+    const run = spawnSync(process.execPath, ["--import", "tsx", "-e", `await import(${JSON.stringify(path)})`], { cwd: root, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+  }
+});
