@@ -2,7 +2,7 @@
 
 Checks that a link between this repository and another system still works. They exist because those links fail quietly: TL-2's webhook failed four times before it worked, and only GitHub's Recent Deliveries page showed it ([note 02](../../docs/notes/02-pr-reconciliation.md)).
 
-## The Throughline webhook (TL-25)
+## The Throughline webhook (TL-35)
 
 ```sh
 pnpm check-webhook

@@ -1,4 +1,6 @@
-# 25: Health check for the GitHub-to-Throughline webhook (TL-25)
+# 25: Health check for the GitHub-to-Throughline webhook (TL-35)
+
+First numbered TL-25, which PR #45 cites. Renumbered on 2026-11-29: the requirement was never imported into Throughline, which later minted its own TL-25 ("Benchmark set, format and README").
 
 ## Expected
 

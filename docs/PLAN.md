@@ -56,9 +56,9 @@ An MCP server over Throughline's API so a factory agent can read the requirement
 - A factory implementer can call `get_requirement(TL-n)` and `propose_link(pr, TL-n)`.
 - Proposals created by agents are marked with their source and still require human approval.
 
-### TL-25: Health check for the GitHub-to-Throughline webhook
+### TL-35: Health check for the GitHub-to-Throughline webhook
 
-infrastructure · platform · 2026-Q4
+infrastructure · platform · 2026-Q4 · done
 
 A command, run daily, that reports the Throughline App's recent webhook deliveries and proves the webhook URL still gets past Vercel protection. TL-2's link failed silently four times: protection rejects a request before the function runs, so only GitHub's Recent Deliveries showed it (issue #32).
 
@@ -156,6 +156,18 @@ Branch protection ensures no factory PR merges without a human approval, however
 
 - The factory's GitHub token cannot merge or approve its own PRs.
 - Branch protection on `main` requires one human review and green checks.
+
+### TL-34: A factory PR merges only after a review without a blocking finding
+
+security · platform · 2026-Q4
+
+A required `review` status keeps a factory PR unmergeable until the factory's review of its head has posted with no `blocking` finding. #102 found two of 20 factory PRs merged with a real blocking finding, one before its review had posted.
+
+**Acceptance**
+
+- The status is pending until the review of the current head posts, fails while it has a `blocking` finding, and passes otherwise; PRs the factory did not open pass at once.
+- `main: green checks` requires it, and only the owner can override a finding.
+- Replayed over the 20 merged factory PRs, it fails exactly #63 and #118.
 
 ---
 
@@ -342,5 +354,18 @@ A factory for non-code work (research digests, personal admin) built from the sa
 
 - One personal factory runs on a schedule and writes to the run log.
 - A note lists which platform assumptions were pull-request-specific and had to loosen.
+
+### TL-33: Distress lines are grouped by platform area
+
+feature · measurement · 2027-Q2
+
+A decision model sorts each new `DISTRESS:` line into a platform area listed in platform code, so the dashboard and the meta-agent see what keeps going wrong instead of a raw list. Proposed by #102, where 55 of 62 lines came from three problems.
+
+**Acceptance**
+
+- Each new distress line gets an area, or `unsorted` when the answer is refused, missing, errored or below 0.8 confidence; no line is dropped.
+- Every decision call is a row in its own `decisions` table with model, answer, probability, confidence, tokens, cost and latency.
+- The dashboard shows a weekly count per area, with the lines underneath.
+- Replayed over the run log, the grouping agrees with a person's reading on at least 95% of lines, and three passes agree with each other on at least 95%.
 
 ---
