@@ -202,6 +202,15 @@ else
 fi
 COMMENTS=$(jq -r 'map("\(.user.login) commented:\n\n\(.body)") | join("\n\n---\n\n")' <<<"$TRUSTED_COMMENTS")
 
+# The newest open PR the factory opened for this issue, from this repository, as JSON; nothing if there is none.
+# The review contract reviews it, and the pull-request contract continues it (#90).
+open_factory_pr() {
+  gh pr list --repo "$REPO" --state open --limit 100 \
+      --json url,headRefName,headRefOid,baseRefName,createdAt,isCrossRepository \
+    | jq -c --arg prefix "factory/issue-$NUMBER-" '[.[] | select((.isCrossRepository | not)
+        and (.headRefName | startswith($prefix)))] | sort_by(.createdAt) | last // empty'
+}
+
 # A reviewer reviews the newest open PR the factory opened for this issue, at the
 # commit listed here, against the latest spec. A replay's PR is its patch,
 # committed below.
@@ -209,10 +218,7 @@ if [[ $CONTRACT == review && -n $REPLAY ]]; then
   PR_URL=
   PR_BASE=$BASE
 elif [[ $CONTRACT == review ]]; then
-  PR=$(gh pr list --repo "$REPO" --state open --limit 100 \
-      --json url,headRefName,headRefOid,baseRefName,createdAt,isCrossRepository \
-    | jq -c --arg prefix "factory/issue-$NUMBER-" '[.[] | select((.isCrossRepository | not)
-        and (.headRefName | startswith($prefix)))] | sort_by(.createdAt) | last // empty')
+  PR=$(open_factory_pr)
   if [[ -z $PR ]]; then
     echo "no open factory pull request for #$NUMBER" >&2
     exit 1
@@ -220,6 +226,18 @@ elif [[ $CONTRACT == review ]]; then
   PR_URL=$(jq -r .url <<<"$PR")
   PR_HEAD=$(jq -r .headRefOid <<<"$PR")
   PR_BASE=$(jq -r .baseRefName <<<"$PR")
+fi
+# An implement run on an issue with an open factory PR continues that PR: it starts from the PR's head, reads the
+# feedback on it and pushes onto its branch (#90). Replays never do.
+CONTINUING=false
+if [[ $CONTRACT == pull-request && -z $REPLAY ]]; then
+  PR=$(open_factory_pr)
+  if [[ -n $PR ]]; then
+    CONTINUING=true
+    PR_URL=$(jq -r .url <<<"$PR")
+    PR_HEAD=$(jq -r .headRefOid <<<"$PR")
+    BRANCH=$(jq -r .headRefName <<<"$PR")
+  fi
 fi
 # The newest trusted spec comment, or nothing: the review contract reviews against it and the pull-request
 # contract runs its verification command.
@@ -297,6 +315,10 @@ elif [[ $CONTRACT == review ]]; then
   repo_git fetch --quiet origin "$PR_HEAD"
   repo_git switch --quiet --detach "$PR_HEAD"
   DIFF=$(repo_git diff "origin/$PR_BASE...HEAD")
+elif [[ $CONTRACT == pull-request && $CONTINUING == true ]]; then
+  # Fetched by commit, onto a local branch of the PR's name: the clone has none.
+  repo_git fetch --quiet origin "$PR_HEAD"
+  repo_git switch --quiet -c "$BRANCH" "$PR_HEAD"
 elif [[ $CONTRACT == pull-request ]]; then
   repo_git switch --quiet -c "$BRANCH"
 fi
@@ -350,6 +372,23 @@ $BODY"
 Comments from the maintainers and the factory:
 
 $COMMENTS"
+  fi
+  if [[ $CONTINUING == true ]]; then
+    PR_NUMBER=${PR_URL##*/}
+    HEAD_COMMITTED_AT=$(repo_git show -s --format=%cI "$PR_HEAD")
+    gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" --jq '.[]' | jq -s . > "$RUN_DIR/pr-comments.json"
+    gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" --jq '.[]' | jq -s . > "$RUN_DIR/pr-reviews.json"
+    gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/comments" --jq '.[]' | jq -s . > "$RUN_DIR/pr-inline-comments.json"
+    FEEDBACK=$(cd "$ROOT" && node_modules/.bin/tsx platform/queue/feedback.ts "$RUN_DIR/pr-reviews.json" \
+      "$RUN_DIR/pr-inline-comments.json" "$RUN_DIR/pr-comments.json" "$HEAD_COMMITTED_AT" "${FACTORY_BOT:-}")
+    if [[ -z $FEEDBACK ]]; then FEEDBACK="None: nobody has commented since the pull request head commit."; fi
+    PROMPT+="
+
+Review feedback to address:
+
+$FEEDBACK
+
+You are continuing your earlier change on this pull request, which is checked out. Fix what the feedback says without rewriting what it did not criticise. Your final message is still the whole pull request description."
   fi
 fi
 
@@ -549,13 +588,22 @@ fi
 
 repo_git add -A
 repo_git commit --quiet -m "Resolve #$NUMBER: $TITLE"
-repo_git push --quiet -u origin "$BRANCH"
+if [[ $CONTINUING == true ]]; then
+  # Onto the PR's own branch, never forced; its draft or ready state stays as a person left it.
+  repo_git push --quiet origin "$BRANCH"
+  printf '%s\n' "$PR_BODY" > "$RUN_DIR/pr-body.md"
+  gh pr edit "$PR_URL" --repo "$REPO" --body-file "$RUN_DIR/pr-body.md" >/dev/null
+  jq --arg pr "$PR_URL" --arg head_sha "$(repo_git rev-parse HEAD)" '. + {pr: $pr, head_sha: $head_sha, continued: true}' \
+    "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
+else
+  repo_git push --quiet -u origin "$BRANCH"
 
-PR_URL=$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$BRANCH" \
-  --title "$TITLE" --body "$PR_BODY")
-# head_sha is what the run handed off; rework compares the merged PR against it.
-jq --arg pr "$PR_URL" --arg head_sha "$(repo_git rev-parse HEAD)" '. + {pr: $pr, head_sha: $head_sha}' \
-  "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
+  PR_URL=$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$BRANCH" \
+    --title "$TITLE" --body "$PR_BODY")
+  # head_sha is what the run handed off; rework compares the merged PR against it.
+  jq --arg pr "$PR_URL" --arg head_sha "$(repo_git rev-parse HEAD)" '. + {pr: $pr, head_sha: $head_sha}' \
+    "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
+fi
 echo "$PR_URL"
 # The stop hook refuses an incomplete description, so this is the fallback for a run whose hook gave up blocking.
 # It is read only after the push: deciding the issue's label must not be able to lose the work. The PR stays
