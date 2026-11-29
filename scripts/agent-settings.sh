@@ -46,6 +46,13 @@ agent_settings() {
     dir=$(install_dir "$tool")
     if [[ -n $dir ]]; then allow+=("$dir"); fi
   done
+  # autoAllowBashIfSandboxed approves a sandboxed command only when Claude Code's own parser accepts it. It refuses
+  # some compound commands (a multi-line `sed -i` plus a heredoc, docs/notes/04-run-issue.md), and in dontAsk mode a
+  # refusal is final. No permissions.allow entry for Bash is added: a broad one would also approve commands the
+  # parser refuses for good reason, and the refusal is not tied to the sandbox's confinement, which already keeps
+  # writes inside the clone. The refusal is kept as intended; the implement prompt tells the agent to retry with a
+  # simpler command or use Write/Edit (#140). Reads under .claude/ stay denied by the sandbox; Biome skips it
+  # (biome.json) and agents search with grep --exclude-dir=.claude.
   jq -n --arg key_dir "$2" --argjson hooks "$4" \
     --argjson deny "$(jq -cn '$ARGS.positional' --args "${deny[@]}")" \
     --argjson allow "$(jq -cn '$ARGS.positional' --args ${allow[@]+"${allow[@]}"})" \
