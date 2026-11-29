@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs"
 import { pathToFileURL } from "node:url";
 
 import { stripDistress } from "../distress/distress";
-import { type Check, type CheckResult, baseChecks, runChecks } from "./checks";
+import { type Check, type CheckResult, baseChecks, pnpmFunction, runChecks } from "./checks";
 import { descriptionProblems } from "./pr-description";
 
 /** gate.json, written by run-issue.sh before the agent starts. */
@@ -22,14 +22,17 @@ export type GateConfig = {
  *    null or undefined when it has none.
  *  Returns: baseChecks(packageJson), followed by verificationCheck(verification) when it is set. */
 export function gateChecks(packageJson: string, verification?: string | null): Check[] {
-  return [...baseChecks(packageJson), ...(verification ? [verificationCheck(verification)] : [])];
+  return [...baseChecks(packageJson), ...(verification ? [verificationCheck(verification, packageJson)] : [])];
 }
 
 /** The spec's verification command as a check, run the same way on the base (verify-base.ts) and at the gate.
- *  Args: command: the command from the spec's `## Verification` section.
- *  Returns: a check named verification that does not put the checkout's node_modules/.bin on PATH. */
-export function verificationCheck(command: string): Check {
-  return { name: "verification", script: command, systemPath: true };
+ *  Args: command: the command from the spec's `## Verification` section; packageJson: the copy of package.json
+ *    taken before the agent started, whose scripts `pnpm <script>` runs.
+ *  Returns: a check named verification, with pnpmFunction defined, that does not put the checkout's node_modules/.bin
+ *    on PATH for anything but pnpm. */
+export function verificationCheck(command: string, packageJson: string): Check {
+  const scripts = existsSync(packageJson) ? (JSON.parse(readFileSync(packageJson, "utf8")).scripts ?? {}) : {};
+  return { name: "verification", script: pnpmFunction(scripts) + command, systemPath: true };
 }
 
 // An unfixable failure would otherwise block until the run's budget or time limit. After this many blocks the

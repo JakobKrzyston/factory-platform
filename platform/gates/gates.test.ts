@@ -52,7 +52,7 @@ test("the spec's verification command is a fourth check, named verification, aft
   const dir = scratch({ "package.json": JSON.stringify({ scripts: { typecheck: "tsc", lint: "biome lint", test: "node --test" } }) });
   const names = (verification?: string | null) => gateChecks(join(dir, "package.json"), verification).map((c) => c.name);
   assert.deepEqual(names("grep -q x file"), ["typecheck", "lint", "test", "verification"]);
-  assert.equal(gateChecks(join(dir, "package.json"), "grep -q x file")[3].script, "grep -q x file");
+  assert.match(gateChecks(join(dir, "package.json"), "grep -q x file")[3].script, /^pnpm\(\) \{\n[\s\S]*\ngrep -q x file$/);
   assert.deepEqual(names(null), ["typecheck", "lint", "test"]);
   assert.deepEqual(names(undefined), ["typecheck", "lint", "test"]);
 });
@@ -60,7 +60,11 @@ test("the spec's verification command is a fourth check, named verification, aft
 test("a binary the agent writes in node_modules/.bin cannot stand in for one the verification command calls (#89)", { skip: NO_SANDBOX }, () => {
   const dir = scratch({ "node_modules/.bin/grep": "#!/bin/sh\nexit 0\n" });
   chmodSync(join(dir, "node_modules/.bin/grep"), 0o755);
-  const [check, verification] = runChecks(dir, [{ name: "test", script: "grep -q x missing.txt" }, verificationCheck("grep -q x missing.txt")], [homedir()]);
+  const [check, verification] = runChecks(
+    dir,
+    [{ name: "test", script: "grep -q x missing.txt" }, verificationCheck("grep -q x missing.txt", join(dir, "package.json"))],
+    [homedir()],
+  );
   assert.equal(check.ok, true, "a package.json check runs the checkout's bin first, as npm run does");
   assert.equal(verification.ok, false, verification.output);
 });
@@ -83,7 +87,8 @@ test("the stop hook runs the verification after the package.json checks and logs
     package_json: join(run, "base-package.json"),
     log: join(run, "gates.jsonl"),
     deny_read: [homedir()],
-    verification: "test -f done.txt && echo verified",
+    // pnpm is under the home directory the sandbox denies, so `pnpm test` runs the stand-in, with the base's script.
+    verification: "pnpm test && test -f done.txt && echo verified",
   };
   writeFileSync(join(run, "gate.json"), JSON.stringify(config));
   const hook = () =>

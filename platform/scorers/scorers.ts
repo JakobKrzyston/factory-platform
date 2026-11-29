@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import type { Case, Role } from "../bench/cases";
 import { parseSettings } from "../factory/factory";
-import { type CheckResult, runChecks } from "../gates/checks";
+import { type CheckResult, pnpmFunction, runChecks } from "../gates/checks";
 import type { RunLog } from "../runlog/runlog";
 
 /** One stage of one case, as its run ended: what a scorer grades. */
@@ -45,27 +45,6 @@ function changedFiles(patch: string): string[] {
     files.add(b);
   }
   return [...files].sort();
-}
-
-const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
-/** A shell function standing in for pnpm inside the sandbox. Case checks say `pnpm <script>` and `pnpm exec <bin>`,
- *  but pnpm is installed under the home directory the sandbox denies, and `pnpm <script>` would run the script from
- *  the patched package.json, which the agent could have rewritten. So a script runs as the base's package.json
- *  defines it, as the gate's checks do, and `exec` runs a binary from node_modules/.bin, which runChecks puts first
- *  on PATH. */
-function pnpmFunction(scripts: Record<string, string>): string {
-  const arms = Object.entries(scripts).map(([name, script]) => `${quote(name)}) shift; ${script} "$@" ;;`);
-  return [
-    "pnpm() {",
-    'case "$1" in',
-    'exec) shift; "$@" ;;',
-    ...arms,
-    `*) echo "pnpm $1: not a script in the base's package.json" >&2; return 127 ;;`,
-    "esac",
-    "}",
-    "",
-  ].join("\n");
 }
 
 /** Runs a case's checks on its base with a patch applied, in the gate's sandbox, in a fresh clone outside the home

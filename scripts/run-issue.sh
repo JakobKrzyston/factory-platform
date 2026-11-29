@@ -250,7 +250,7 @@ if [[ $CONTRACT == pull-request && -n $(spec_comment) ]]; then
   PARSED=$(spec_comment | (cd "$ROOT" && node_modules/.bin/tsx platform/gates/verify-base.ts parse))
   if jq -e 'has("command")' <<<"$PARSED" > /dev/null; then
     VERIFICATION_COMMAND=$(jq -r .command <<<"$PARSED")
-    BASE_RESULT=$(cd "$ROOT" && node_modules/.bin/tsx platform/gates/verify-base.ts run "$WORKDIR" "$VERIFICATION_COMMAND" "$HOME" "$KEY_DIR") || {
+    BASE_RESULT=$(cd "$ROOT" && node_modules/.bin/tsx platform/gates/verify-base.ts run "$WORKDIR" "$RUN_DIR/base-package.json" "$VERIFICATION_COMMAND" "$HOME" "$KEY_DIR") || {
       echo "run $RUN_ID: could not run the spec's verification command on the base; see $RUN_DIR" >&2
       exit 1
     }

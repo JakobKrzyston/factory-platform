@@ -1,5 +1,5 @@
 /** Runs a repository's typecheck, lint and test scripts inside the OS sandbox. Exports runChecks, baseChecks,
- *  sandboxSettings and CHECK_NAMES. */
+ *  pnpmFunction, sandboxSettings and CHECK_NAMES. */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,6 +31,30 @@ export function baseChecks(packageJson: string): Check[] {
     const script = pkg.scripts?.[name];
     return typeof script === "string" ? [{ name, script }] : [];
   });
+}
+
+const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** A shell function standing in for pnpm inside the sandbox. Checks that say `pnpm <script>` and `pnpm exec <bin>`
+ *  (a case's checks, the spec's verification command) need it, because pnpm is installed under the home directory
+ *  the sandbox denies, and `pnpm <script>` would run the script from the working copy's package.json, which the agent
+ *  could have rewritten. So a script runs as the base's package.json defines it, as the gate's checks do, and `exec`
+ *  runs a binary from node_modules/.bin. Both put node_modules/.bin first on PATH, as pnpm does, even in a check that
+ *  sets systemPath.
+ *  Args: scripts: the base package.json's scripts.
+ *  Returns: shell source defining `pnpm`, to put before a check's script. */
+export function pnpmFunction(scripts: Record<string, string>): string {
+  const arms = Object.entries(scripts).map(([name, script]) => `${quote(name)}) shift; (PATH="$GATE_BIN:$PATH"; ${script} "$@") ;;`);
+  return [
+    "pnpm() {",
+    'case "$1" in',
+    'exec) shift; (PATH="$GATE_BIN:$PATH"; "$@") ;;',
+    ...arms,
+    `*) echo "pnpm $1: not a script in the base's package.json" >&2; return 127 ;;`,
+    "esac",
+    "}",
+    "",
+  ].join("\n");
 }
 
 /** Builds the sandbox-runtime settings that confine a check to `dir`: no network off this machine, writes only in
