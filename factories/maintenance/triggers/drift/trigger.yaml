@@ -1,0 +1,7 @@
+# The entry trigger: the weekly schedule or a person adds factory:drift and the foreman, drift, runs. Fields: factories/README.md.
+on: label
+label: factory:drift
+agent: drift
+next: factory:in-review
+color: "FBCA04"
+description: Documentation drift check. Adding this label starts the drift agent.

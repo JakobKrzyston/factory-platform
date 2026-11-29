@@ -1,0 +1,4 @@
+# The maintenance factory: a weekly schedule trigger opens a tracking issue and the drift agent proposes issues for
+# documentation the code contradicts. Every field: factories/README.md.
+repositories: [JakobKrzyston/factory-platform]
+foreman: drift
