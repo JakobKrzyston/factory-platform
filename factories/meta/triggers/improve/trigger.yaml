@@ -1,0 +1,7 @@
+# The entry trigger: the weekly schedule or a person adds factory:improve and the foreman, improve, runs. Fields: factories/README.md.
+on: label
+label: factory:improve
+agent: improve
+next: factory:in-review
+color: "5319E7"
+description: Factory improvement. Adding this label starts the meta factory's improve agent.

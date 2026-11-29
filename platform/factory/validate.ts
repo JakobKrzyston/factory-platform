@@ -58,9 +58,9 @@ export function validateFactory(dir: string): string[] {
     try {
       const { contract } = parseAgent(readFileSync(join(dir, file), "utf8"));
       contracts.set(agent, contract);
-      // run-issue.sh appends it to a pull-request agent's prompt; a missing one would leave that part empty.
-      if (contract === "pull-request" && !existsSync(join(dir, "skills/pr-description/SKILL.md"))) {
-        problems.push(`${file}: a pull-request agent needs skills/pr-description/SKILL.md, which its gate checks against`);
+      // run-issue.sh appends it to a pull-request or meta agent's prompt; a missing one would leave that part empty.
+      if ((contract === "pull-request" || contract === "meta") && !existsSync(join(dir, "skills/pr-description/SKILL.md"))) {
+        problems.push(`${file}: a ${contract} agent needs skills/pr-description/SKILL.md, which its gate checks against`);
       }
     } catch (error) {
       problems.push(`${file}: ${message(error)}`);

@@ -1,0 +1,4 @@
+# The meta factory (TL-22): a weekly schedule trigger opens a tracking issue and the improve agent opens a pull request
+# that changes one other factory's definitions to move its worst metric. Every field: factories/README.md.
+repositories: [JakobKrzyston/factory-platform]
+foreman: improve

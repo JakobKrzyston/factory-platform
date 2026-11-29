@@ -1,15 +1,16 @@
 /** The benchmark gate on meta-pull requests (TL-23). A meta-PR is one whose every changed file is under
  *  `factories/`. The gate benchmarks each factory it changes twice: before (the PR's merge-base) and after (its
  *  head). It compares each scorer's mean and blocks the PR when one regressed beyond the tolerance stated in RULES.
- *  Exports RULES, metaChange, compare, newFailures, formatComment and gate.
+ *  Exports RULES, META_AGENT_BRANCH, metaChange, branchRule, compare, newFailures, formatComment and gate.
  *
  *  pnpm bench-gate <base-ref> <head-ref> --out <file> [--case <id>] [--max-usd <n>]
- *  pnpm bench-gate <base-ref> <head-ref> --classify
+ *  pnpm bench-gate <base-ref> <head-ref> --classify [--branch <head-branch>]
  *
  *  Exits 0 when the PR passed or is not a meta-PR, and 1 when it is blocked or the benchmark could not run. The PR
  *  comment, when there is one, is written to --out. --case and --max-usd are as for `pnpm bench`; --max-usd applies
  *  to each benchmark run, so two per factory. --classify only prints `meta=true` or `meta=false`, so a workflow can
- *  skip preparing a runner for a PR that is not a meta-PR. */
+ *  skip preparing a runner for a PR that is not a meta-PR. With --branch it also applies branchRule, and exits 1 when a
+ *  meta agent's branch is not a meta-PR. */
 import { execFileSync } from "node:child_process";
 import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -120,6 +121,21 @@ export function metaChange(root: string, base: string, head: string): Change {
     else unbenched.push(`factories/${name} is removed, so there is no after to benchmark.`);
   }
   return { meta: true, mergeBase, head: headSha, factories, unbenched };
+}
+
+/** The branch run-issue.sh gives a meta agent's PR (TL-22): `factory/issue-<n>-meta-<stamp>-<suffix>`. */
+export const META_AGENT_BRANCH = /^factory\/issue-\d+-meta-/;
+
+/** The branch rule on meta agents (TL-22): a PR from a meta agent's branch must be a meta-PR, changing only files under
+ *  factories/. The `benchmark` status is required on main, so a refused PR cannot merge, whoever pushed to the branch.
+ *
+ *  Args:
+ *    branch: the PR's head branch.
+ *    change: what it changes, from metaChange.
+ *  Returns: why the PR is refused, or null when the rule allows it. */
+export function branchRule(branch: string, change: Change): string | null {
+  if (!META_AGENT_BRANCH.test(branch) || change.meta) return null;
+  return `${branch} is a meta agent's branch, which may change only files under factories/, but ${change.reason}`;
 }
 
 const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -298,13 +314,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     options: {
       out: { type: "string" },
       classify: { type: "boolean" },
+      branch: { type: "string" },
       case: { type: "string" },
       "max-usd": { type: "string", default: "10" },
     },
   });
   const maxUsd = Number(values["max-usd"]);
   if (positionals.length !== 2 || !(values.out || values.classify) || !(maxUsd > 0)) {
-    console.error("usage: pnpm bench-gate <base-ref> <head-ref> (--out <file> [--case <id>] [--max-usd <n>] | --classify)");
+    console.error("usage: pnpm bench-gate <base-ref> <head-ref> (--out <file> [--case <id>] [--max-usd <n>] | --classify [--branch <name>])");
     process.exit(2);
   }
   const root = process.cwd();
@@ -312,7 +329,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     const change = metaChange(root, positionals[0], positionals[1]);
     console.log(`meta=${change.meta}`);
     if (!change.meta) console.error(`bench-gate: not a meta-PR: ${change.reason}`);
-    process.exit(0);
+    const refused = values.branch === undefined ? null : branchRule(values.branch, change);
+    if (refused) console.error(`bench-gate: refused: ${refused}`);
+    process.exit(refused ? 1 : 0);
   }
   const out = values.out as string;
   const cases = readCases(join(root, "benchmark")).filter(

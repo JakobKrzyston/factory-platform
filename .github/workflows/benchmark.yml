@@ -37,6 +37,8 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # Through the environment, never into the script: a branch name is the PR author's text.
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
       BASE: ${{ github.event.pull_request.base.ref }}
       FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -65,7 +67,8 @@ jobs:
       - name: Is it a meta-PR?
         id: classify
         run: |
-          pnpm exec tsx platform/bench/gate.ts "origin/$BASE" "$HEAD_SHA" --classify >> "$GITHUB_OUTPUT"
+          # --branch: a meta agent's branch that changes anything outside factories/ fails here (TL-22).
+          pnpm exec tsx platform/bench/gate.ts "origin/$BASE" "$HEAD_SHA" --classify --branch "$HEAD_REF" >> "$GITHUB_OUTPUT"
           # Anyone can open a PR from a fork, and a benchmark spends the API key.
           if grep -qx meta=true "$GITHUB_OUTPUT" && [[ $FROM_FORK == true ]]; then
             echo "A meta-PR from a fork is not benchmarked. Push the branch to this repository." >&2
@@ -116,7 +119,7 @@ jobs:
           elif [[ $OUTCOME == success ]]; then
             state=success description="No scorer regressed beyond its tolerance"
           else
-            state=failure description="A scorer regressed, or the gate could not run: see the comment or the run"
+            state=failure description="A scorer regressed, a meta agent changed files outside factories/, or the gate could not run: see the run"
           fi
           gh api "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context=benchmark \
             -f description="$description" -f target_url="$RUN_URL" > /dev/null
