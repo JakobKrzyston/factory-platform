@@ -169,6 +169,31 @@ A required `review` status keeps a factory PR unmergeable until the factory's re
 - `main: green checks` requires it, and only the owner can override a finding.
 - Replayed over the 20 merged factory PRs, it fails exactly #63 and #118.
 
+### TL-36: The factory's needs-human moments reach one chat channel
+
+feature · platform · 2027-Q1
+
+Every move to `factory:needs-human`, every failed run and every finished scheduled digest is posted to one private Discord channel, so the owner has one inbox instead of watching GitHub. Outbound only: a webhook URL in an Actions secret, nothing hosted. It is also the first place a factory's output can go that is not a public issue.
+
+**Acceptance**
+
+- A move to `factory:needs-human`, a failed run and a scheduled factory's finished output each post one message naming the factory, the agent, the issue and the reason, with links to the issue and the Actions run.
+- The webhook URL lives only in an Actions secret and `.env.example`; with it unset, the queue behaves exactly as before.
+- A failed post is reported in the workflow log and never changes the issue's label or the run's outcome.
+
+### TL-37: Start a run and answer an agent's question from chat
+
+feature · platform · 2027-Q2
+
+A Discord command adds a factory label to an issue, and a reply to a relayed `QUESTION:` becomes the trusted answer comment, so the owner can drive the factory from the channel TL-36 posts to. Every command maps onto the existing queue: runs stay unattended, logged and human-merged, and nobody chats with a running agent.
+
+**Acceptance**
+
+- A command naming an issue and a trigger adds that trigger's label, so the queue starts the run as if a person had added it.
+- A reply to a relayed question posts it on the issue as the owner's comment and adds the asking trigger's label again.
+- Only the owner's Discord account can run a command; every other request is refused, and every request is checked against Discord's signature.
+- The endpoint holds no GitHub token able to approve or merge.
+
 ---
 
 ## OUT-3: Every run is measured

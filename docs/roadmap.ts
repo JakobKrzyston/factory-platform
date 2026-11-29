@@ -232,6 +232,37 @@ export const OUTCOMES: Outcome[] = [
           "Replayed over the 20 merged factory PRs, it fails exactly #63 and #118.",
         ],
       },
+      {
+        key: "TL-36",
+        title: "The factory's needs-human moments reach one chat channel",
+        description:
+          "Every move to `factory:needs-human`, every failed run and every finished scheduled digest is posted to one private Discord channel, so the owner has one inbox instead of watching GitHub. Outbound only: a webhook URL in an Actions secret, nothing hosted. It is also the first place a factory's output can go that is not a public issue.",
+        workType: "feature",
+        team: "platform",
+        target: "2027-Q1",
+        acceptance: [
+          "A move to `factory:needs-human`, a failed run and a scheduled factory's finished output each post one message naming the factory, the agent, the issue and the reason, with links to the issue and the Actions run.",
+          "The webhook URL lives only in an Actions secret and `.env.example`; with it unset, the queue behaves exactly as before.",
+          "A failed post is reported in the workflow log and never changes the issue's label or the run's outcome.",
+        ],
+        afterMerge: ["Add the `DISCORD_WEBHOOK_URL` secret and confirm one real `needs-human` move posts to the channel."],
+      },
+      {
+        key: "TL-37",
+        title: "Start a run and answer an agent's question from chat",
+        description:
+          "A Discord command adds a factory label to an issue, and a reply to a relayed `QUESTION:` becomes the trusted answer comment, so the owner can drive the factory from the channel TL-36 posts to. Every command maps onto the existing queue: runs stay unattended, logged and human-merged, and nobody chats with a running agent.",
+        workType: "feature",
+        team: "platform",
+        target: "2027-Q2",
+        acceptance: [
+          "A command naming an issue and a trigger adds that trigger's label, so the queue starts the run as if a person had added it.",
+          "A reply to a relayed question posts it on the issue as the owner's comment and adds the asking trigger's label again.",
+          "Only the owner's Discord account can run a command; every other request is refused, and every request is checked against Discord's signature.",
+          "The endpoint holds no GitHub token able to approve or merge.",
+        ],
+        afterMerge: ["Register the Discord application's interactions URL and run each command once against a real issue."],
+      },
     ],
   },
   {
