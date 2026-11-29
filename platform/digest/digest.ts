@@ -128,6 +128,19 @@ export function renderSources(sources: Source[]): string {
   return parts.join("\n\n");
 }
 
+/** Every link in a message, as a reader on GitHub could follow or copy it: a URL in any scheme or none, a `www.` or
+ *  bare `host/path`, and the target of a Markdown link, a reference definition or an HTML attribute, relative or not.
+ *  Character references are decoded first, since GitHub decodes them too. */
+function linksIn(message: string): Set<string> {
+  const decoded = decode(message);
+  const urls = /(?:[a-z][a-z0-9+.-]*:)?\/\/[^\s<>()[\]"'`]+|\bwww\.[^\s<>()[\]"'`]+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s<>()[\]"'`]+/gi;
+  const targets = [/\]\(\s*<?([^\s)>]+)/g, /^\s*\[[^\]]+\]:\s*<?([^\s>]+)/gm, /\b(?:href|src)\s*=\s*["']?([^\s"'>]+)/gi];
+  return new Set([
+    ...[...decoded.matchAll(urls)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")),
+    ...targets.flatMap((target) => [...decoded.matchAll(target)].map((m) => m[1])),
+  ]);
+}
+
 /** What makes a digest unfit to post.
  *
  *  Args:
@@ -136,7 +149,7 @@ export function renderSources(sources: Source[]): string {
  *  Returns: one problem per link that is not an item's link, and one if there are more than MAX_LINKS distinct links. */
 export function digestProblems(message: string, sources: Source[]): string[] {
   const fetched = new Set(sources.flatMap((s) => s.items.map((i) => i.link)));
-  const links = new Set([...message.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)].map((m) => m[0].replace(/[.,;:!?*_]+$/, "")));
+  const links = linksIn(message);
   const problems = [...links].filter((link) => !fetched.has(link)).map((link) => `${link} is not the link of any item the platform fetched`);
   if (links.size > MAX_LINKS) problems.push(`there are ${links.size} distinct links; at most ${MAX_LINKS} are allowed`);
   return problems;
