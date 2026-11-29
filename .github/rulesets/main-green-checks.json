@@ -9,7 +9,10 @@
       "type": "required_status_checks",
       "parameters": {
         "strict_required_status_checks_policy": false,
-        "required_status_checks": [{ "context": "checks", "integration_id": 15368 }]
+        "required_status_checks": [
+          { "context": "checks", "integration_id": 15368 },
+          { "context": "benchmark", "integration_id": 15368 }
+        ]
       }
     }
   ]
