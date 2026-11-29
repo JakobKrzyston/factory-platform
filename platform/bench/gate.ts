@@ -26,7 +26,9 @@ import { type Case, readCases } from "./cases";
 export const RULES: Record<string, { better: "higher" | "lower" | null; tolerance: number }> = {
   // A case whose checks passed before must still pass.
   tests: { better: "higher", tolerance: 0 },
-  scope: { better: "higher", tolerance: 0.1 },
+  // A harmless triage prompt change sent one of two scored implement runs half outside its files, a 25% drop in the
+  // mean, on #127. A single benchmark run has only a few implement cases, so one case's noise moves the mean that far.
+  scope: { better: "higher", tolerance: 0.3 },
   // An agent's cost moves between two runs of the same version, so a little more is allowed before it counts
   // (docs/notes/23-benchmark-gate.md).
   cost: { better: "lower", tolerance: 0.25 },
