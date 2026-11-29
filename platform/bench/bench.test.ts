@@ -103,7 +103,14 @@ test("formatSummary aligns the columns, totals cost and wall time, and lists eac
   );
 });
 
-const REPO_ROOT = join(dirname(new URL(import.meta.url).pathname), "../..");
+// The base step runs the command under srt, which needs macOS here and cannot start inside the gate's own (as in
+// platform/gates/gates.test.ts).
+const NO_SANDBOX =
+  process.platform !== "darwin"
+    ? "the sandbox tests need macOS"
+    : process.env.SANDBOX_RUNTIME === "1" && "the sandbox tests cannot start a sandbox inside the gate's";
+
+const REPO_ROOT =join(dirname(new URL(import.meta.url).pathname), "../..");
 const sh = (cwd: string, ...args: string[]) => execFileSync(args[0], args.slice(1), { cwd, encoding: "utf8" }).trim();
 
 /** The values claude was given for --allowedTools, which takes every argument up to the next flag. */
@@ -146,7 +153,7 @@ test(
   "a replay reads and writes nothing on GitHub, pushes nothing, sees no commit after its base, and its rows are benchmark rows the dashboard leaves out",
   // run-issue.sh starts tsx's CLI, whose IPC socket the gate's sandbox denies.
   { skip: process.env.SANDBOX_RUNTIME === "1" && "run-issue.sh cannot run inside the gate's sandbox" },
-  async () => {
+  async (t) => {
     const work = mkdtempSync(join(tmpdir(), "replay-"));
 
     // This checkout's files as they are now, untracked ones included, ignored ones (such as .env.local) not.
@@ -202,10 +209,10 @@ test(
     write("git", `#!/usr/bin/env bash\necho "git $*" >> "${calls}"\nexec "${sh(work, "which", "git")}" "$@"\n`);
     write("claude", FAKE_CLAUDE);
 
-    const replay = (agent: string, patch: string, extra: Record<string, string> = {}, fakeSpec = "") => {
+    const replay = (agent: string, patch: string, extra: Record<string, string> = {}, fakeSpec = "", specBody = "Write replayed.txt.") => {
       writeFileSync(join(bin, "spec.md"), fakeSpec);
       const file = join(work, `${agent}.json`);
-      const spec = { user: { login: "factory" }, body: "<!-- factory:spec -->\n\nWrite replayed.txt." };
+      const spec = { user: { login: "factory" }, body: `<!-- factory:spec -->\n\n${specBody}` };
       writeFileSync(file, JSON.stringify({ source: target, base: "main", base_sha: baseSha, title: "T", body: "B", comments: [spec], patch }));
       return spawnSync("bash", [join(root, "scripts/run-issue.sh"), agent, "https://github.com/o/r/issues/7"], {
         env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, ANTHROPIC_API_KEY: "test", DATABASE_URL: "", REPLAY: file, FACTORY: "demo", ...extra },
@@ -298,6 +305,48 @@ test(
       const none = replay(agentName, "", { FACTORY: factory }, "## Verification\nNone: prose only\n");
       assert.equal(none.status, 0, none.stderr);
     }
+
+    // A spec with `None: <why>` or no section runs as today, and run.json and the gate say which (#89).
+    const lastRun = (file: string) => {
+      const runs = join(root, ".runlog/runs");
+      const newest = readdirSync(runs).map((d) => join(runs, d)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1) as string;
+      return JSON.parse(readFileSync(join(newest, file), "utf8"));
+    };
+    const noneSpec = replay("build", "", {}, "", "## Verification\nNone: nothing can tell.\n");
+    assert.equal(noneSpec.status, 0, noneSpec.stderr);
+    assert.deepEqual(lastRun("run.json").verification, { none: "nothing can tell." });
+    assert.equal(lastRun("gate.json").verification, null);
+    // A spec with no valid section records why, so the footer does not read as a spec that chose none.
+    const noSection = replay("build", "");
+    assert.equal(noSection.status, 0, noSection.stderr);
+    assert.ok(lastRun("run.json").verification.problems.length > 0);
+
+    // The base step: a command that exits 0 before any change proves nothing, so the run ends with the question and
+    // exit 3, and claude is never started. It runs the command in the gate's sandbox, so it needs one (srt).
+    await t.test(
+      "a verification command that passes on the base ends the run with a question, and claude is never called",
+      { skip: NO_SANDBOX },
+      () => {
+        const claudeRuns = readdirSync(join(root, ".runlog/runs")).filter((d) => existsSync(join(root, ".runlog/runs", d, "args.txt"))).length;
+        const passing = replay("build", "", {}, "", "## Verification\n```sh\ntrue\n```\n");
+        assert.equal(passing.status, 3, passing.stderr);
+        const question = "The spec's verification command already passes before any change, so it proves nothing: true. Should the spec be rewritten?";
+        assert.equal(passing.stdout.trim(), question);
+        assert.equal(readdirSync(join(root, ".runlog/runs")).filter((d) => existsSync(join(root, ".runlog/runs", d, "args.txt"))).length, claudeRuns);
+        assert.equal(lastRun("run.json").question, question);
+        assert.deepEqual(lastRun("run.json").verification, { command: "true", base_exit: 0 });
+        // A command that fails on the base lets the agent start, and run.json and gate.json record it. It sees no
+        // secret of the script's (ANTHROPIC_API_KEY is set), and what it writes on the base stays out of the PR.
+        const command = 'touch leftover.txt; test -f replayed.txt || test -n "$ANTHROPIC_API_KEY"';
+        const failing = replay("build", "", {}, "", `## Verification\n\`\`\`sh\n${command}\n\`\`\`\n`);
+        assert.equal(failing.status, 0, failing.stderr);
+        assert.deepEqual(lastRun("run.json").verification, { command, base_exit: 1, head_exit: null });
+        assert.equal(lastRun("gate.json").verification, command);
+        const runs = join(root, ".runlog/runs");
+        const newest = readdirSync(runs).map((d) => join(runs, d)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1) as string;
+        assert.doesNotMatch(readFileSync(join(newest, "changes.patch"), "utf8"), /leftover\.txt/);
+      },
+    );
 
     const log = readFileSync(calls, "utf8");
     assert.doesNotMatch(log, /^gh /m);

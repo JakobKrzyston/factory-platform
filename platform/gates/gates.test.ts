@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { type CheckResult, baseChecks, runChecks } from "./checks";
-import { type GateConfig, MAX_BLOCKS, blocked, verdict } from "./stop-hook";
+import { type GateConfig, MAX_BLOCKS, blocked, gateChecks, verdict, verificationCheck } from "./stop-hook";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 // srt sandboxes with Seatbelt on macOS and bubblewrap on Linux; GitHub's Ubuntu runners do not allow bubblewrap's
@@ -47,6 +47,68 @@ const result = (name: string, ok: boolean, output = ""): CheckResult => ({ name,
 // A final message that passes the description check (TL-8).
 const DESCRIPTION = "## Risk\n\nTwo-way door. Blast radius: the tests.\n\n## Evidence\n\nThe hook's own tests.";
 const stopInput = (message: string) => JSON.stringify({ hook_event_name: "Stop", last_assistant_message: message });
+
+test("the spec's verification command is a fourth check, named verification, after those from package.json (#89)", () => {
+  const dir = scratch({ "package.json": JSON.stringify({ scripts: { typecheck: "tsc", lint: "biome lint", test: "node --test" } }) });
+  const names = (verification?: string | null) => gateChecks(join(dir, "package.json"), verification).map((c) => c.name);
+  assert.deepEqual(names("grep -q x file"), ["typecheck", "lint", "test", "verification"]);
+  assert.match(gateChecks(join(dir, "package.json"), "grep -q x file")[3].script, /^pnpm\(\) \{\n[\s\S]*\ngrep -q x file$/);
+  assert.deepEqual(names(null), ["typecheck", "lint", "test"]);
+  assert.deepEqual(names(undefined), ["typecheck", "lint", "test"]);
+});
+
+test("a binary the agent writes in node_modules/.bin cannot stand in for one the verification command calls (#89)", { skip: NO_SANDBOX }, () => {
+  const dir = scratch({ "node_modules/.bin/grep": "#!/bin/sh\nexit 0\n" });
+  chmodSync(join(dir, "node_modules/.bin/grep"), 0o755);
+  const [check, verification] = runChecks(
+    dir,
+    [{ name: "test", script: "grep -q x missing.txt" }, verificationCheck("grep -q x missing.txt", join(dir, "package.json"))],
+    [homedir()],
+  );
+  assert.equal(check.ok, true, "a package.json check runs the checkout's bin first, as npm run does");
+  assert.equal(verification.ok, false, verification.output);
+});
+
+test("a failing verification blocks the stop and shows its output like a failing test; a passing one does not (#89)", () => {
+  const { block, message } = verdict([result("test", true), result("verification", false, "no such behaviour\n")], 0);
+  assert.equal(block, true);
+  assert.match(message, /^Quality gate: verification failed, so you cannot finish yet\. Passed: test\./);
+  assert.match(message, /--- verification \(exit 1\) ---\nno such behaviour/);
+  assert.match(message, /spec's verification command/);
+  assert.deepEqual(verdict([result("test", true), result("verification", true)], 0), { block: false, message: "" });
+  assert.equal(verdict([result("verification", false)], MAX_BLOCKS).block, false);
+});
+
+test("the stop hook runs the verification after the package.json checks and logs it", { skip: NO_SANDBOX }, () => {
+  const dir = scratch();
+  const run = scratch({ "base-package.json": JSON.stringify({ scripts: { test: "true" } }) });
+  const config: GateConfig = {
+    checkout: dir,
+    package_json: join(run, "base-package.json"),
+    log: join(run, "gates.jsonl"),
+    deny_read: [homedir()],
+    // pnpm is under the home directory the sandbox denies, so `pnpm test` runs the stand-in, with the base's script.
+    verification: "pnpm test && test -f done.txt && echo verified",
+  };
+  writeFileSync(join(run, "gate.json"), JSON.stringify(config));
+  const hook = () =>
+    spawnSync("node_modules/.bin/tsx", ["platform/gates/stop-hook.ts", join(run, "gate.json")], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      input: stopInput(DESCRIPTION),
+    });
+  const refused = hook();
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /^Quality gate: verification failed/);
+  assert.match(refused.stderr, /--- verification \(exit 1\) ---/);
+  writeFileSync(join(dir, "done.txt"), "");
+  const accepted = hook();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const lines = readFileSync(config.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((l) => l.passed), [false, true]);
+  assert.deepEqual(lines[1].checks.map((c: { name: string; ok: boolean }) => [c.name, c.ok]), [["test", true], ["verification", true]]);
+});
 
 test("the agent may stop when every check passes", () => {
   assert.deepEqual(verdict([result("typecheck", true), result("test", true)], 0), { block: false, message: "" });

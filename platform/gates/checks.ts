@@ -1,5 +1,5 @@
 /** Runs a repository's typecheck, lint and test scripts inside the OS sandbox. Exports runChecks, baseChecks,
- *  sandboxSettings and CHECK_NAMES. */
+ *  pnpmFunction, sandboxSettings and CHECK_NAMES. */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,10 +11,13 @@ export const CHECK_NAMES = ["typecheck", "lint", "test"] as const;
 // srt's CLI, run with this process's own node. Its node_modules/.bin shim would look `node` up on PATH, which is
 // how a `node` planted in the checkout could run before any sandbox exists.
 const SRT_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../node_modules/@anthropic-ai/sandbox-runtime/dist/cli.js");
-// Three checks must fit inside the stop hook's 600 s timeout in scripts/run-issue.sh.
+// The three package.json checks and the spec's verification command must fit inside the stop hook's 900 s timeout
+// in scripts/run-issue.sh.
 const CHECK_TIMEOUT_MS = 180_000;
 
-export type Check = { name: string; script: string };
+// systemPath: leave the checkout's node_modules/.bin off PATH. It is git-ignored, so a binary the agent writes there
+// never shows in the diff and could stand in for `grep` or `node` in the spec's verification command (#89).
+export type Check = { name: string; script: string; systemPath?: boolean };
 export type CheckResult = { name: string; ok: boolean; exitCode: number | null; seconds: number; output: string };
 
 /** Reads the check scripts from a copy of package.json taken before the agent started, which the agent cannot reach.
@@ -28,6 +31,30 @@ export function baseChecks(packageJson: string): Check[] {
     const script = pkg.scripts?.[name];
     return typeof script === "string" ? [{ name, script }] : [];
   });
+}
+
+const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** A shell function standing in for pnpm inside the sandbox. Checks that say `pnpm <script>` and `pnpm exec <bin>`
+ *  (a case's checks, the spec's verification command) need it, because pnpm is installed under the home directory
+ *  the sandbox denies, and `pnpm <script>` would run the script from the working copy's package.json, which the agent
+ *  could have rewritten. So a script runs as the base's package.json defines it, as the gate's checks do, and `exec`
+ *  runs a binary from node_modules/.bin. Both put node_modules/.bin first on PATH, as pnpm does, even in a check that
+ *  sets systemPath.
+ *  Args: scripts: the base package.json's scripts.
+ *  Returns: shell source defining `pnpm`, to put before a check's script. */
+export function pnpmFunction(scripts: Record<string, string>): string {
+  const arms = Object.entries(scripts).map(([name, script]) => `${quote(name)}) shift; (PATH="$GATE_BIN:$PATH"; ${script} "$@") ;;`);
+  return [
+    "pnpm() {",
+    'case "$1" in',
+    'exec) shift; (PATH="$GATE_BIN:$PATH"; "$@") ;;',
+    ...arms,
+    `*) echo "pnpm $1: not a script in the base's package.json" >&2; return 127 ;;`,
+    "esac",
+    "}",
+    "",
+  ].join("\n");
 }
 
 /** Builds the sandbox-runtime settings that confine a check to `dir`: no network off this machine, writes only in
@@ -51,8 +78,8 @@ export function sandboxSettings(dir: string, denyRead: string[], tmp: string) {
 }
 
 /** Runs each check in `dir`, one after another, each inside the sandbox.
- *  The checkout's node_modules/.bin goes first on PATH only inside the sandbox, as with `npm run`, but pre and post
- *  scripts do not run. stderr is merged into stdout so the output keeps its order.
+ *  The checkout's node_modules/.bin goes first on PATH only inside the sandbox, as with `npm run`, unless the check
+ *  sets systemPath, but pre and post scripts do not run. stderr is merged into stdout so the output keeps its order.
  *  Args: dir: the checkout; checks: what to run, usually baseChecks(...); denyRead: passed to sandboxSettings;
  *    env: the checks' environment, this process's by default.
  *  Returns: one result per check. */
@@ -65,9 +92,9 @@ export function runChecks(dir: string, checks: Check[], denyRead: string[], env:
   mkdirSync(tmp);
   writeFileSync(settingsFile, JSON.stringify(sandboxSettings(dir, denyRead, tmp)));
   try {
-    return checks.map(({ name, script }) => {
+    return checks.map(({ name, script, systemPath }) => {
       const started = Date.now();
-      const command = `PATH="$GATE_BIN:$PATH"; exec 2>&1\n${script}`;
+      const command = `${systemPath ? "" : 'PATH="$GATE_BIN:$PATH"; '}exec 2>&1\n${script}`;
       const run = spawnSync(process.execPath, [SRT_CLI, "--settings", settingsFile, "-c", command], {
         cwd: dir,
         env: { ...env, GATE_BIN: join(dir, "node_modules/.bin"), CLAUDE_CODE_TMPDIR: tmp },
