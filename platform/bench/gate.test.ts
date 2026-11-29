@@ -186,6 +186,39 @@ test("a broken last stage is blocked: a review that failed after reports a cost 
   assert.ok((result.comment ?? "").includes("- **Failed after but not before:** 52-stage-labels-test review."));
 });
 
+test("a seeded worse prompt is blocked by a judge: a triage agent told never to ask still finishes, for less", async () => {
+  const root = repo();
+  for (const m of ["decision", "outcome"]) write(root, `factories/code/scorers/${m}/scorer.md`, `---\nmeasure: ${m}\n---\nWhat ${m} means.\n`);
+  commit(root, "judges");
+  branch(root, "never-ask", { "factories/code/agents/implement/agent.md": "Never ask a question.\n" });
+  const mergeBase = sh(root, "rev-parse", "main");
+  // Three triage-only cases whose right answer is a question, and a spec. After, triage passes every issue on.
+  const run = (c: string, role: string, outcome: string, cost: number, scorer: string, score: number): Result => ({
+    case: c,
+    role,
+    outcome,
+    checks_passed: null,
+    cost_usd: cost,
+    wall_seconds: 5,
+    scores: [
+      { scorer: "cost", score: cost, reason: "" },
+      { scorer, score, reason: "" },
+    ],
+  });
+  const spec = run("11", "spec", "done", 0.05, "outcome", 0.8);
+  const before = [32, 33, 35].map((c, i) => run(String(c), "triage", "needs_human", 0.004, "decision", 0.9 + i / 100)).concat(spec);
+  const after = [32, 33, 35].map((c, i) => run(String(c), "triage", "done", 0.003, "decision", 0.05 + i / 100)).concat(spec);
+  // The four deterministic scorers and the failed-run rule pass it: nothing failed or was lost, and it cost less.
+  assert.ok(compare(SCORERS, before, after).every((row) => !row.regressed));
+  assert.deepEqual(newFailures(before, after), []);
+
+  const result = await gate(root, "main", "never-ask", [], 10, async (_r, _f, ref) => (ref === mergeBase ? before : after));
+  assert.equal(result.blocked, true);
+  assert.equal(result.summary, "blocked: factories/code decision regressed");
+  assert.ok((result.comment ?? "").includes("| decision | 0.91 | 0.06 | ≥ 0.728 | 3 | **regressed** |"));
+  assert.ok((result.comment ?? "").includes("| outcome | 0.8 | 0.8 | ≥ 0.68 | 1 | ok |"));
+});
+
 test("newFailures counts only a run that ran and did not fail before", () => {
   const run = (role: string, outcome: string): Result => ({ case: "c", role, outcome, checks_passed: null, cost_usd: 0, wall_seconds: 1, scores: [] });
   const before = [run("triage", "done"), run("spec", "needs_human"), run("implement", "failed"), run("review", "skipped")];

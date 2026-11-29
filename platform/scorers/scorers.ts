@@ -1,7 +1,7 @@
 /** Grades benchmark results (TL-16). A factory's scorers are files, `factories/<name>/scorers/<scorer>/scorer.md`,
  *  each naming one of the measures below; this module runs them and stores each score, a number and a one-line
- *  reason, in the run log's `scores` table. Exports MEASURES, parseScorer, readScorers, scoreResult, saveScores
- *  and formatScore. */
+ *  reason, in the run log's `scores` table. Exports MEASURES, JUDGED_ROLES, parseScorer, readScorers, missingKeys,
+ *  scoreResult, saveScores and formatScore. */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import type { Case, Role } from "../bench/cases";
 import { parseSettings } from "../factory/factory";
 import { type CheckResult, pnpmFunction, runChecks } from "../gates/checks";
 import type { RunLog } from "../runlog/runlog";
+import { askDecision, askOutcome } from "./judges";
 
 /** One stage of one case, as its run ended: what a scorer grades. */
 export type Subject = {
@@ -23,6 +24,9 @@ export type Subject = {
   review_findings: number | null;
   /** The changes.patch an implement run handed off, or null when it handed off none. */
   patch: string | null;
+  /** What a triage, spec or review run handed off: its note, spec or review, or `QUESTION: ` and the question it
+   *  asked. Null when it handed off nothing. */
+  answer: string | null;
   /** A git repository that holds the case's base_sha. */
   source: string;
 };
@@ -33,7 +37,14 @@ export type Score = Grade & { scorer: string };
 /** A scorer: its folder name and the measure its scorer.md names. */
 export type Scorer = { name: string; measure: string };
 
-type Measure = (subject: Subject) => Grade | null;
+type Measure = (subject: Subject) => Grade | null | Promise<Grade | null>;
+
+/** The roles each judged measure grades (#130). Triage's answer is a decision, to pass the issue on or to ask, so a
+ *  decision model grades it. A spec or a review has several points to check, so a language model grades those. */
+export const JUDGED_ROLES: Record<"decision" | "outcome", Role[]> = { decision: ["triage"], outcome: ["spec", "review"] };
+
+/** The variable each judged measure's model is called with. */
+const KEYS: Record<string, string> = { decision: "OPENROUTER_API_KEY", outcome: "ANTHROPIC_API_KEY" };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -114,6 +125,10 @@ export const MEASURES: Record<string, Measure> = {
     s.cost_usd === null
       ? null
       : { score: s.cost_usd, reason: `$${s.cost_usd.toFixed(3)} for ${s.role}${s.wall_seconds === null ? "" : ` in ${s.wall_seconds}s`}` },
+  // The decision model's probability, 0 to 1, that the answer reaches the case's expected outcome for its stage.
+  decision: (s) => (s.answer !== null && JUDGED_ROLES.decision.includes(s.role) ? askDecision(s, s.answer) : null),
+  // The share, 0 to 1, of the points the case's expected outcome sets for the stage that the outcome model finds met.
+  outcome: (s) => (s.answer !== null && JUDGED_ROLES.outcome.includes(s.role) ? askOutcome(s, s.answer) : null),
 };
 
 /** Parses one scorer.md: settings as `key: value` lines between `---` fences, then what its number means.
@@ -152,14 +167,26 @@ export function readScorers(dir: string): Scorer[] {
     .map((name) => parseScorer(name, readFileSync(join(dir, name, "scorer.md"), "utf8")));
 }
 
+/** The variables that the scorers' judges are called with and that are unset, so a benchmark can refuse to start
+ *  rather than pay for agent runs it cannot score.
+ *  Args: scorers: from readScorers.
+ *  Returns: each missing variable, once. */
+export function missingKeys(scorers: Scorer[]): string[] {
+  const keys = scorers.flatMap(({ measure }) => (Object.hasOwn(KEYS, measure) ? [KEYS[measure]] : []));
+  return [...new Set(keys)].filter((key) => !process.env[key]);
+}
+
 /** Runs every scorer on one result.
  *  Args: scorers: from readScorers; subject: the result.
- *  Returns: a score from each scorer whose measure applies to the result. */
-export function scoreResult(scorers: Scorer[], subject: Subject): Score[] {
-  return scorers.flatMap((scorer) => {
-    const grade = MEASURES[scorer.measure](subject);
-    return grade ? [{ scorer: scorer.name, ...grade }] : [];
-  });
+ *  Returns: a score from each scorer whose measure applies to the result.
+ *  Raises: if a judge gives no grade. An outage then stops the benchmark instead of leaving runs unscored. */
+export async function scoreResult(scorers: Scorer[], subject: Subject): Promise<Score[]> {
+  const scores: Score[] = [];
+  for (const scorer of scorers) {
+    const grade = await MEASURES[scorer.measure](subject);
+    if (grade) scores.push({ scorer: scorer.name, ...grade });
+  }
+  return scores;
 }
 
 /** Stores a run's scores in the run log.

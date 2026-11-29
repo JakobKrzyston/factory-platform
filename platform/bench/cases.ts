@@ -9,7 +9,7 @@ export const ROLES = ["triage", "spec", "implement", "review"] as const;
 export type Role = (typeof ROLES)[number];
 
 /** What the replay harness and the scorers read from a case. `pr` is the merged PR a review-only case reviews;
- *  `files` and `checks` are for the scorers (TL-16). The expected outcome is for a person reading the case. */
+ *  `files`, `checks` and `expected` are for the scorers (TL-16, #130). */
 export type Case = {
   id: string;
   issue: number;
@@ -23,6 +23,8 @@ export type Case = {
   checks: string;
   title: string;
   body: string;
+  /** The `## Expected outcome` section: what each stage should produce, which the judges grade against. */
+  expected: string;
 };
 
 function isRole(value: string): value is Role {
@@ -36,8 +38,8 @@ function isRole(value: string): value is Role {
  *    text: the file's contents.
  *  Returns: the case. The issue's title is the snapshot's first line, without leading `#`s; its body is the rest,
  *  unwrapped from the code fence a snapshot may put around it.
- *  Raises: if the fences, a setting or the `## Issue` section is missing or invalid, or a review stage has neither
- *  an implement stage before it nor a `pr` to review. */
+ *  Raises: if the fences, a setting, the `## Issue` or the `## Expected outcome` section is missing or invalid, or a
+ *  review stage has neither an implement stage before it nor a `pr` to review. */
 export function parseCase(id: string, text: string): Case {
   const match = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!match) throw new Error(`${id}: case.md must start with settings between --- lines`);
@@ -73,6 +75,8 @@ export function parseCase(id: string, text: string): Case {
   const section = match[2].match(/^## Issue\n([\s\S]*?)(?=^## Expected outcome$|(?![\s\S]))/m);
   const snapshot = section?.[1].trim();
   if (!snapshot) throw new Error(`${id}: missing ## Issue section`);
+  const expected = match[2].match(/^## Expected outcome\n([\s\S]*)$/m)?.[1].trim();
+  if (!expected) throw new Error(`${id}: missing ## Expected outcome section`);
   const [first, ...rest] = snapshot.split("\n");
   // TL-14 fences the body, with more backticks than the issue uses, so it reads as a quotation.
   const body = rest.join("\n").trim();
@@ -88,6 +92,7 @@ export function parseCase(id: string, text: string): Case {
     checks: settings.get("checks") ?? "",
     title: first.replace(/^#+\s*/, ""),
     body: fenced ? fenced[2].trim() : body,
+    expected,
   };
 }
 

@@ -51,6 +51,7 @@ test("parseCase reads the settings and splits the issue snapshot into title and 
     checks: "pnpm test",
     title: "TL-12: Run log rows",
     body: "Every run writes a row.\n\n## Acceptance\n\n- A row per run.",
+    expected: "runlog.ts writes the row.",
   });
 });
 
@@ -60,9 +61,10 @@ test("parseCase accepts a review of the case's PR alone, and refuses a review wi
   assert.throws(() => parseCase("c", CASE.replace("spec, implement, review", "review").replace("pr: 47\n", "")), /needs an implement stage before it or a pr/);
 });
 
-test("parseCase refuses an unknown stage, a missing snapshot and a base that is not a commit", () => {
+test("parseCase refuses an unknown stage, a missing snapshot or expected outcome, and a base that is not a commit", () => {
   assert.throws(() => parseCase("c", CASE.replace("spec, implement", "spec, build")), /unknown stages: build/);
   assert.throws(() => parseCase("c", CASE.replace("## Issue", "## Problem")), /missing ## Issue/);
+  assert.throws(() => parseCase("c", CASE.replace("runlog.ts writes the row.\n", "")), /missing ## Expected outcome/);
   assert.throws(() => parseCase("c", CASE.replace("base_sha: d40a", "base_sha: main")), /base_sha must be a commit/);
 });
 

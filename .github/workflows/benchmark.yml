@@ -89,6 +89,8 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # #130: the decision scorer's judge, TypeSafe's Jev, is called through OpenRouter.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: pnpm exec tsx platform/bench/gate.ts "origin/$BASE" "$HEAD_SHA" --out "$RUNNER_TEMP/comment.md" --max-usd 10
       - name: Comment on the PR
         if: always() && steps.gate.outcome != 'skipped'

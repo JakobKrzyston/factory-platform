@@ -16,7 +16,7 @@ import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import { openRunLog } from "../runlog/runlog";
-import { type Score, formatScore, readScorers, saveScores, scoreResult } from "../scorers/scorers";
+import { type Score, formatScore, missingKeys, readScorers, saveScores, scoreResult } from "../scorers/scorers";
 import { type Case, readCases } from "./cases";
 
 /** One stage of one case: how its run ended, from its run log row, and what the scorers made of it. */
@@ -68,6 +68,8 @@ export async function bench(root: string, factory: string, ref: string, cases: C
   if (!repo) throw new Error("origin is not a GitHub repository");
   const base = git(root, ["rev-parse", "--abbrev-ref", "origin/HEAD"]).replace(/^origin\//, "");
   const scorers = readScorers(join(root, "factories", factory, "scorers"));
+  const missing = missingKeys(scorers);
+  if (missing.length) throw new Error(`the scorers' judges need ${missing.join(" and ")} (see .env.example)`);
 
   // The clone below goes under this checkout, so under the home directory the agents' sandbox denies: it holds
   // benchmark/, with each case's expected outcome, and history past every case's base.
@@ -134,9 +136,14 @@ export async function bench(root: string, factory: string, ref: string, cases: C
             scores: [],
           };
           const out = run.stdout.trim();
+          // What the judges grade. Exit 3 is a question; a replayed review prints the path of its review.md.
+          let answer: string | null = null;
+          if (run.status === 3) answer = `QUESTION: ${out}`;
+          else if (run.status === 0 && role === "review") answer = readFileSync(out, "utf8");
+          else if (run.status === 0 && role !== "implement") answer = out;
           // A run with no row has nothing to store its scores with.
           if (row) {
-            result.scores = scoreResult(scorers, {
+            result.scores = await scoreResult(scorers, {
               case: c,
               role,
               outcome: result.outcome,
@@ -144,6 +151,7 @@ export async function bench(root: string, factory: string, ref: string, cases: C
               wall_seconds: result.wall_seconds,
               review_findings: known(row.review_findings) ? Number(row.review_findings) : null,
               patch: role === "implement" && run.status === 0 ? out : null,
+              answer,
               source,
             });
             await saveScores(db, id, result.scores);
