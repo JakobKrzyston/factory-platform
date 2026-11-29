@@ -24,7 +24,7 @@ jq -cn --arg result "$result" '{type: "result", subtype: "success", is_error: fa
 `;
 
 // Records every call. Serves the clone, the issue, no comments, the open issues listed in open.txt (one title a
-// line), and files an issue by recording its JSON.
+// line), and files an issue by recording its JSON on one line, so the line count is the issue number.
 const FAKE_GH = (work: string, source: string) => `#!/usr/bin/env bash
 echo "gh $*" >> "${work}/calls.log"
 case "$1 $2" in
@@ -36,7 +36,7 @@ case "$1 $2" in
       *issues\\?state=open*) cat "${work}/open.txt" ;;
     esac ;;
   "api repos/o/r/issues")
-    cat >> "${work}/filed.jsonl"; echo >> "${work}/filed.jsonl"
+    jq -c . >> "${work}/filed.jsonl"
     echo "https://github.com/o/r/issues/$(wc -l < "${work}/filed.jsonl" | tr -d ' ')" ;;
   *) exit 1 ;;
 esac
