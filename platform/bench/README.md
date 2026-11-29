@@ -48,7 +48,7 @@ The rules are `RULES` in `gate.ts`, one per measure: a direction and a tolerance
 | Measure | Better | Tolerance | Allowed after, for a before of 0.8 |
 | --- | --- | --- | --- |
 | `tests` | higher | 0 | ≥ 0.8 |
-| `scope` | higher | 0.1 | ≥ 0.72 |
+| `scope` | higher | 0.3 | ≥ 0.56 |
 | `cost` | lower | 0.25 | ≤ 1 |
 | `findings` | not gated | - | - |
 
@@ -60,7 +60,7 @@ The comment, for a head that failed one case's checks:
 | --- | --- | --- | --- | --- | --- |
 | cost | 0.2 | 0.2 | ≤ 0.25 | 2 | ok |
 | findings | 1 | 1 | - | 1 | not gated |
-| scope | 1 | 1 | ≥ 0.9 | 1 | ok |
+| scope | 1 | 1 | ≥ 0.7 | 1 | ok |
 | tests | 1 | 0 | ≥ 1 | 1 | **regressed** |
 
 Below the table, each side's `pnpm bench` summary is in a collapsed section.

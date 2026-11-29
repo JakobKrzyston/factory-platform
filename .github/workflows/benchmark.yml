@@ -17,8 +17,9 @@ on:
     types: [opened, synchronize, reopened]
 permissions:
   contents: read
-  # The comment. Not pull-requests: write, which is not needed to comment.
-  issues: write
+  # The comment: GITHUB_TOKEN needs pull-requests: write to comment on a PR, even through the issues API (issues:
+  # write alone got a 403 on #127). It cannot approve one: the repository does not let Actions approve PRs.
+  pull-requests: write
   statuses: write
 # A new push makes the running benchmark's result moot.
 concurrency:
