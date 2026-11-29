@@ -159,6 +159,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-7",
         title: "Separate triage, spec, implement and review agents",
+        status: "done",
         description:
           "Each role is a file under `agents/<role>/agent.md` with its own prompt, model, tools and skills. The reviewer never sees the implementer's context, so it catches what the author could not. Triage runs on a cheaper model.",
         workType: "feature",
@@ -173,6 +174,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-8",
         title: "Pull requests that explain themselves",
+        status: "done",
         description:
           "Every factory PR states what changed, how to try it, the risk (one-way or two-way door), the blast radius, and the evidence: tests added, screenshots for UI, and which checks passed.",
         workType: "feature",
@@ -188,6 +190,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-9",
         title: "Review comments become standing rules",
+        status: "done",
         description:
           "Every human review comment is captured into `standards/` so the same comment never has to be left twice. The review agent reads the standards file, and a retro step proposes new rules from the week's comments.",
         workType: "feature",
@@ -239,6 +242,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-12",
         title: "Every agent run writes its log row",
+        status: "done",
         description:
           "Hooks and the workflow write a row at the start and end of each run. Token counts and cost come from the harness output; rework comes from comparing the PR at hand-off with the PR at merge.",
         workType: "infrastructure",
@@ -252,6 +256,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-13",
         title: "Cost and rework dashboard",
+        status: "done",
         description:
           "A page showing cost per PR, time per stage, pass rate at each gate and rework rate, per factory and per week. The chart that goes in the portfolio.",
         workType: "feature",
@@ -305,6 +310,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-16",
         title: "Scorers",
+        status: "done",
         description:
           "Automated graders under `scorers/<name>/scorer.md`: did the tests the issue needed pass, did the diff stay inside the files the spec named, how many review findings, what did it cost. Scores are rows in the run log, so they appear on the dashboard.",
         workType: "feature",
@@ -342,6 +348,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-18",
         title: "Shared platform layer",
+        status: "done",
         description:
           "The queue, the run log, the gate runner and the replay harness live once under `platform/` and are used by every factory. Only agents, triggers, scorers and skills are per factory.",
         workType: "infrastructure",
@@ -355,6 +362,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-19",
         title: "A second factory made by copying the first",
+        status: "done",
         description:
           "A factory for a different kind of work (documentation or frontend verification) created by copying the first directory and editing agents and triggers. The comparison shows what is truly shared and what is not.",
         workType: "feature",
@@ -370,6 +378,7 @@ export const OUTCOMES: Outcome[] = [
       {
         key: "TL-20",
         title: "Definition validator",
+        status: "done",
         description:
           "A script that checks a factory directory: one foreman, every trigger names an existing agent, every scorer is referenced, no secrets in files. Runs in CI on every change to `factories/`.",
         workType: "infrastructure",
