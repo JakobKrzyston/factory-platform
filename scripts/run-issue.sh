@@ -279,7 +279,6 @@ if [[ $CONTRACT == pull-request && -n $(spec_comment) ]]; then
       exit 1
     }
     BASE_EXIT=$(jq -r .exit_code <<<"$BASE_RESULT")
-    BASE_OUTPUT=$(jq -r '.output_tail // ""' <<<"$BASE_RESULT")
     # Whatever the command wrote stays out of the agent's starting point and the PR; node_modules is the base install.
     repo_git reset --quiet --hard
     repo_git clean -fdxq -e node_modules
@@ -300,9 +299,10 @@ if [[ $CONTRACT == pull-request && -n $(spec_comment) ]]; then
       OUTCOME=needs_human
       exit 3
     fi
-    # base_output goes to the implement agent's prompt and run.json, never to the PR.
-    VERIFICATION_JSON=$(jq -nc --arg command "$VERIFICATION_COMMAND" --argjson base_exit "$BASE_EXIT" --arg base_output "$BASE_OUTPUT" \
-      '{command: $command, base_exit: $base_exit, base_output: $base_output}')
+    # base_output goes to the implement agent's prompt and run.json, never to the PR. It is taken inside jq: a shell
+    # variable would strip its trailing newlines (#116's review).
+    VERIFICATION_JSON=$(jq -c --arg command "$VERIFICATION_COMMAND" \
+      '{command: $command, base_exit: .exit_code, base_output: (.output_tail // "")}' <<<"$BASE_RESULT")
   elif jq -e 'has("none")' <<<"$PARSED" > /dev/null; then
     VERIFICATION_JSON=$(jq -c '{none: .none}' <<<"$PARSED")
   else

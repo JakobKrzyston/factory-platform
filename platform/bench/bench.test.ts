@@ -362,7 +362,8 @@ test(
         // The base run's output reaches the implement agent's prompt, with the command and the exit code.
         const prompt = readFileSync(join(newest, "prompt.md"), "utf8");
         assert.match(prompt, /failed on the untouched base, with exit code 1/);
-        assert.match(prompt, /```text\nmarker-on-stderr\n\n```/);
+        // The prompt trims the output's trailing newlines, so the fence closes on the next line.
+        assert.match(prompt, /```text\nmarker-on-stderr\n```/);
         assert.ok(prompt.includes(command));
 
         // A command that crashes on the base still starts the agent, and the crash is in the prompt.
