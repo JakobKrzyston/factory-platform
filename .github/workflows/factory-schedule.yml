@@ -1,0 +1,42 @@
+# The factories' schedule triggers (#93). Daily, because `every: day` is the finest a trigger can ask for:
+# `queue tick` opens an issue for each trigger due today (UTC) and labels it, and factory.yml takes it from the
+# label. See platform/queue/README.md.
+name: Factory schedule
+on:
+  schedule:
+    # Off the hour, since GitHub's load at the top of each hour delays and drops scheduled runs, and early in
+    # the UTC day, so a late start still ticks for the date it was meant for.
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    # The App's key is in the environment that deploys from main only (#33).
+    environment: factory
+    # tick skips a trigger only once its issue exists, so two ticks at once could both open it.
+    concurrency:
+      group: factory-schedule
+      cancel-in-progress: false
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The App's token, not GITHUB_TOKEN: a label GITHUB_TOKEN adds starts no workflow, so no agent would run.
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: pnpm queue tick "${{ github.repository }}"

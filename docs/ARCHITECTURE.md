@@ -198,7 +198,9 @@ Following Warp's layout: a resource's name is its path, exactly one agent per fa
 
 A trigger is either a label trigger or a schedule trigger (`on: schedule`, `every: day|week`). A schedule trigger only opens an issue and adds a label to it, with `pnpm queue tick`; the label queue does the rest, so the run log, comments, `needs-human` and the one-run-per-issue rule are unchanged. The label must be added by the App's token, not `GITHUB_TOKEN`, whose events start no workflow.
 
-Not yet: a workflow that runs `queue tick` on a timer, and triggers on other events (a PR opened) are an `on` value nothing accepts yet.
+`.github/workflows/factory-schedule.yml` runs `queue tick` daily at 06:41 UTC, since `day` is the finest `every` there is, and on `workflow_dispatch`. It runs in the `factory` environment for the App's key, its token asks only for `issues: write`, and a concurrency group runs one tick at a time: `tick` skips a trigger only once its issue exists, so two at once could both open it. Nothing catches up a missed day: GitHub can drop a scheduled run under load, and a week trigger whose Monday was dropped waits for the next. That is accepted while the loops are proposals a person reviews.
+
+Not yet: triggers on other events (a PR opened) are an `on` value nothing accepts yet.
 
 Tested by: `platform/factory/factory.test.ts` and `platform/queue/queue.test.ts`; the benchmark comparison of the refs before and after (`docs/notes/17-factory-directory.md`) once TL-15's replay harness exists. TL-19 made a second factory, `factories/docs/`, by copying; nothing outside `factories/` had to change for it to run (`docs/notes/19-second-factory.md`).
 

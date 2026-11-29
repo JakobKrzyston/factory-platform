@@ -63,7 +63,7 @@ The trigger's name is its folder. `pnpm queue route` gives the workflow the fact
 
 ### A schedule trigger
 
-A schedule trigger starts a factory with nobody adding a label. It does one thing: `pnpm queue tick` opens an issue and adds a label to it. Everything after that is the label queue, so the run log, the comments, `needs-human` and the one-run-per-issue rule apply unchanged.
+A schedule trigger starts a factory with nobody adding a label. It does one thing: `pnpm queue tick` opens an issue and adds a label to it. Everything after that is the label queue, so the run log, the comments, `needs-human` and the one-run-per-issue rule apply unchanged. `.github/workflows/factory-schedule.yml` runs the tick once a day, at 06:41 UTC.
 
 ```yaml
 # triggers/weekly/trigger.yaml
