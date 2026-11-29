@@ -215,6 +215,20 @@ export const OUTCOMES: Outcome[] = [
           "Branch protection on `main` requires one human review and green checks.",
         ],
       },
+      {
+        key: "TL-34",
+        title: "A factory PR merges only after a review without a blocking finding",
+        description:
+          "A required `review` status keeps a factory PR unmergeable until the factory's review of its head has posted with no `blocking` finding. #102 found two of 20 factory PRs merged with a real blocking finding, one before its review had posted.",
+        workType: "security",
+        team: "platform",
+        target: "2026-Q4",
+        acceptance: [
+          "The status is pending until the review of the current head posts, fails while it has a `blocking` finding, and passes otherwise; PRs the factory did not open pass at once.",
+          "`main: green checks` requires it, and only the owner can override a finding.",
+          "Replayed over the 20 merged factory PRs, it fails exactly #63 and #118.",
+        ],
+      },
     ],
   },
   {
@@ -451,6 +465,21 @@ export const OUTCOMES: Outcome[] = [
         acceptance: [
           "One personal factory runs on a schedule and writes to the run log.",
           "A note lists which platform assumptions were pull-request-specific and had to loosen.",
+        ],
+      },
+      {
+        key: "TL-33",
+        title: "Distress lines are grouped by platform area",
+        description:
+          "A decision model sorts each new `DISTRESS:` line into a platform area listed in platform code, so the dashboard and the meta-agent see what keeps going wrong instead of a raw list. Proposed by #102, where 55 of 62 lines came from three problems.",
+        workType: "feature",
+        team: "measurement",
+        target: "2027-Q2",
+        acceptance: [
+          "Each new distress line gets an area, or `unsorted` when the answer is refused, missing, errored or below 0.8 confidence; no line is dropped.",
+          "Every decision call is a row in its own `decisions` table with model, answer, probability, confidence, tokens, cost and latency.",
+          "The dashboard shows a weekly count per area, with the lines underneath.",
+          "Replayed over the run log, the grouping agrees with a person's reading on at least 95% of lines, and three passes agree with each other on at least 95%.",
         ],
       },
     ],
