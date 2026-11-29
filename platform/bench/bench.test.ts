@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { readRuns } from "../dashboard/dashboard";
@@ -227,6 +227,9 @@ test(
     const patch = build.stdout.trim();
     assert.match(readFileSync(patch, "utf8"), /\+\+\+ b\/replayed.txt/);
     assert.equal(readFileSync(join(dirname(patch), "history.txt"), "utf8").trim(), baseSha);
+    // The branch carries the run directory's unique suffix, so a second run in the same second gets its own (#110).
+    const suffix = basename(dirname(patch)).split("-").at(-1);
+    assert.equal(JSON.parse(readFileSync(join(dirname(patch), "run.json"), "utf8")).branch, `factory/issue-7-20261128T000000Z-${suffix}`);
     // Each agent gets the file tools its agent.md lists, confined to the clone; a pull-request agent creates files
     // with Write (#67).
     assert.deepEqual(allowedTools(dirname(patch)), ["Read(./**)", "Edit(./**)", "Write(./**)"]);

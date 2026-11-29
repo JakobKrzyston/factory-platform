@@ -1,4 +1,4 @@
-# 110: Run IDs stay unique when two runs of one issue start in the same second
+# 110: Run IDs and branches stay unique when two runs of one issue start in the same second
 
 ## Expected
 
@@ -9,7 +9,7 @@
 - `run-issue.sh` now creates the run directory with `mktemp -d .runlog/runs/<stamp>-<owner>-<repo>-<issue>-XXXXXX`, and the run ID is the directory's name. `mktemp` creates the directory atomically and picks another name if one exists, so two runs cannot share one, even when they start at the same moment. The ID still starts with the stamp, so the IDs still sort by time, and the repository and issue number are still in it. The directory is now created before the run log row instead of after the clone is set up, so a run that fails early, such as on an invalid definition, leaves an empty directory. `runlog finish` already handled a directory with no files in it.
 - Nothing parses the old format. `runlog finish` gets the directory's path, the bench harness and its tests list `.runlog/runs/` and read files by name, and the Actions workflow passes `.runlog/runs/*/`. The run log stores its own row ID (`RUN_LOG_ID`), not the run ID.
 - The replay test puts a `date` in its `PATH` that prints `20261128T000000Z` for the stamp's format and runs the real `date` for anything else, so all four replays start "in the same second". Against `main`'s `run-issue.sh` it now fails every time with `1 !== 4`; with this change it passes.
-- Not changed: the branch a pull-request run pushes is still `factory/issue-<n>-<stamp>`, unique only to the second. Two pull-request runs of one issue in the same second would make the second push fail. That fails loudly and loses nothing, unlike the run directory, and it is outside this issue.
+- The branch a pull-request run pushes had the same flaw: `factory/issue-<n>-<stamp>`, unique only to the second, so a second pull-request run of one issue in the same second would have failed to push. It is now `factory/issue-<n>-<stamp>-<suffix>`, with the run directory's suffix. Everything that reads these branches (`platform/queue/queue.ts`, `platform/queue/status.ts`, the review contract in `run-issue.sh`) matches the `factory/issue-<n>-` prefix and picks the newest PR by its creation time, not by the branch name, so none of them changes. The replay test checks that the build run's `run.json` records a branch ending in its run directory's suffix; against the script with only the directory fix, that check fails.
 
 ## What the numbers said
 

@@ -169,7 +169,8 @@ WORKDIR=$CLONE_PARENT/repo
 # commands, which run unsandboxed with GitHub credentials, would execute.
 GIT_DIR_OUTSIDE=$GIT_PARENT/git
 repo_git() { git -C "$WORKDIR" --git-dir="$GIT_DIR_OUTSIDE" --work-tree="$WORKDIR" "$@"; }
-BRANCH=factory/issue-$NUMBER-$STAMP
+# The run directory's suffix keeps two pull-request runs of one issue in the same second off one branch (#110).
+BRANCH=factory/issue-$NUMBER-$STAMP-${RUN_ID##*-}
 
 # A replay fetches only the base and its history: the repository's later commits
 # hold the PR that closed the issue, which the agent could read with git.
