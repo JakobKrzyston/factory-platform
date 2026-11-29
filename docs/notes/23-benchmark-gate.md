@@ -1,4 +1,4 @@
-# 23: Benchmark gate on meta-pull requests (TL-23)
+# 23: The benchmark gate on meta-pull requests (TL-23)
 
 ## Expected
 
