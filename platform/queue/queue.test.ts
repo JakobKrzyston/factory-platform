@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { END, type Factory, readFactories, type Trigger } from "../factory/factory";
-import { MAX_REWORK, claimRefusal, countReworks, labelChanges, mergedFactoryPr, moveRefusal, report } from "./queue";
+import { END, type Factory, type LabelTrigger, readFactories, type ScheduleTrigger } from "../factory/factory";
+import { MAX_REWORK, claimRefusal, countReworks, due, labelChanges, mergedFactoryPr, moveRefusal, report } from "./queue";
 
 test("a transition swaps the old factory label for the new one and keeps other labels", () => {
   assert.deepEqual(labelChanges(["bug", "factory:ready"], "factory:in-progress"), {
@@ -68,7 +68,7 @@ const trigger = (
   comment: string,
   question: string | null = null,
   rework: string | null = null,
-): Trigger => ({
+): LabelTrigger => ({
   name,
   on: "label",
   label,
@@ -190,4 +190,45 @@ test("only comments from a Bot that start with the marker count as rework rounds
     ]),
     2,
   );
+});
+
+const schedule = (name: string, every: "day" | "week", title: string): ScheduleTrigger => ({
+  name,
+  on: "schedule",
+  every,
+  label: "factory:go",
+  title,
+  issue: "Do the loop.\n",
+});
+const sched = (factoryName: string, repositories: string[], triggers: ScheduleTrigger[]): Factory => ({
+  ...demo,
+  name: factoryName,
+  repositories,
+  triggers: [...demo.triggers, ...triggers],
+});
+const names = (found: { factory: Factory; trigger: ScheduleTrigger }[]) => found.map((d) => `${d.factory.name}/${d.trigger.name}`);
+const loops = sched("loops", ["o/r"], [schedule("daily", "day", "Daily check"), schedule("weekly", "week", "Weekly check")]);
+
+test("due: a Monday fires day and week triggers, any other day only day triggers", () => {
+  assert.deepEqual(names(due([loops], "o/r", "2026-11-30", [])), ["loops/daily", "loops/weekly"]);
+  assert.deepEqual(names(due([loops], "o/r", "2026-12-01", [])), ["loops/daily"]);
+  assert.deepEqual(names(due([loops], "o/r", "2026-12-06", [])), ["loops/daily"]);
+});
+
+test("due: a repository no factory lists, or only another factory lists, gets nothing", () => {
+  assert.deepEqual(due([loops], "x/y", "2026-11-30", []), []);
+  const other = sched("other", ["x/y"], [schedule("daily", "day", "Other")]);
+  assert.deepEqual(names(due([loops, other], "o/r", "2026-12-01", [])), ["loops/daily"]);
+});
+
+test("due: an open issue whose title starts with the trigger's title skips it; an unrelated title does not", () => {
+  assert.deepEqual(names(due([loops], "o/r", "2026-11-30", ["Daily check (2026-11-23)"])), ["loops/weekly"]);
+  assert.deepEqual(names(due([loops], "o/r", "2026-11-30", ["Something else", "A Daily check"])), ["loops/daily", "loops/weekly"]);
+});
+
+test("due: two factories each with a schedule trigger both come back, each with its own factory", () => {
+  const second = sched("second", ["o/r"], [schedule("nightly", "day", "Nightly")]);
+  const found = due([loops, second], "o/r", "2026-12-01", []);
+  assert.deepEqual(names(found), ["loops/daily", "second/nightly"]);
+  assert.equal(found[1].factory, second);
 });

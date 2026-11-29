@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 
 import { parseAgent } from "../agents/agent";
 import { parseScorer } from "../scorers/scorers";
-import { readFactory } from "./factory";
+import { isLabelTrigger, readFactory } from "./factory";
 
 /** What a secret looks like, by its shape or by the variable from `.env.example` it is assigned to. A name for
  *  each, so a problem says which kind it found without repeating the value. */
@@ -68,13 +68,14 @@ export function validateFactory(dir: string): string[] {
   }
 
   // Rework sends a review's blocking findings to the agent that opened the pull request.
-  for (const trigger of factory?.triggers ?? []) {
+  const labelTriggers = (factory?.triggers ?? []).filter(isLabelTrigger);
+  for (const trigger of labelTriggers) {
     if (trigger.rework === null) continue;
     const own = contracts.get(trigger.agent);
     if (own !== "review") {
       problems.push(`triggers/${trigger.name}: rework is only for a review agent's trigger, but ${trigger.agent} has contract ${own ?? "unknown"}`);
     }
-    const target = factory?.triggers.find((t) => t.label === trigger.rework);
+    const target = labelTriggers.find((t) => t.label === trigger.rework);
     const targetContract = target ? contracts.get(target.agent) : undefined;
     if (target && targetContract !== "pull-request") {
       problems.push(`triggers/${trigger.name}: rework must name a pull-request agent's trigger, but ${trigger.rework} runs ${target.agent}, which has contract ${targetContract ?? "unknown"}`);

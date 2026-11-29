@@ -11,15 +11,27 @@
  *  pnpm queue done <owner/repo> <issue>                  moves a closed issue to done if the factory's PR merged
  *  pnpm queue dwell <owner/repo> <issue|--all>           records how long the issue waited in each state (dwell.ts)
  *  pnpm queue status <owner/repo> [--markdown]           lists the open work waiting on a person (read-only)
+ *  pnpm queue tick <owner/repo> [--date YYYY-MM-DD]      opens an issue for each schedule trigger due that day (UTC, today by default) and labels it
  *
- *  Needs `gh` signed in: as a repo admin for setup, as the factory App otherwise. */
+ *  Needs `gh` signed in: as a repo admin for setup, as the factory App otherwise. For `tick` the workflow must put
+ *  the factory App's token in GH_TOKEN, not GITHUB_TOKEN: events caused by GITHUB_TOKEN start no workflow, so the
+ *  label it added would start no agent. */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { END, type Factory, readFactories, route, type Trigger } from "../factory/factory";
+import {
+  END,
+  type Factory,
+  isLabelTrigger,
+  isScheduleTrigger,
+  type LabelTrigger,
+  readFactories,
+  route,
+  type ScheduleTrigger,
+} from "../factory/factory";
 import { dwell } from "./dwell";
 import { statusCommand } from "./status";
 
@@ -150,7 +162,7 @@ export function countReworks(comments: { body?: string | null; user?: { type?: s
  *  Returns: the label to move the issue to and the comment to post first. */
 export function report(
   factory: Factory,
-  trigger: Trigger,
+  trigger: LabelTrigger,
   code: number,
   output: string,
   runUrl: string,
@@ -175,7 +187,7 @@ export function report(
   if (code === 4) {
     // TL-8: a pull request that does not state its risk and evidence is not ready for review, so it stops here
     // instead of starting the next agent.
-    const next = factory.triggers.find((t) => t.label === trigger.next);
+    const next = factory.triggers.filter(isLabelTrigger).find((t) => t.label === trigger.next);
     const comment = [
       `The ${trigger.agent} agent opened ${lines[0]}, but its description is not ready for review:`,
       "",
@@ -212,7 +224,68 @@ export function report(
 
 /** Every label that starts an agent in any factory. */
 function triggerLabels(): string[] {
-  return readFactories().flatMap((factory) => factory.triggers.map((trigger) => trigger.label));
+  return readFactories().flatMap((factory) => factory.triggers.filter(isLabelTrigger).map((trigger) => trigger.label));
+}
+
+/** True if `date` is a Monday in UTC. `date` is `YYYY-MM-DD`. */
+function isMonday(date: string): boolean {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() === 1;
+}
+
+/** Whether `date` is a real calendar date written `YYYY-MM-DD`. */
+function isDate(date: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && new Date(`${date}T00:00:00Z`).toISOString().startsWith(date);
+}
+
+/** Finds the schedule triggers that open an issue on a date.
+ *
+ *  Args:
+ *    factories: every factory.
+ *    repo: `owner/name`.
+ *    date: `YYYY-MM-DD`, read as UTC.
+ *    openTitles: the titles of the repository's open issues.
+ *  Returns: each schedule trigger of the factories listing the repository, with its factory, that fires on the
+ *  date: every `day` trigger, and `week` triggers on a Monday. A trigger is left out when its title is the prefix
+ *  of an open issue's title, so a loop whose last issue nobody has closed does not pile up another. */
+export function due(
+  factories: Factory[],
+  repo: string,
+  date: string,
+  openTitles: string[],
+): { factory: Factory; trigger: ScheduleTrigger }[] {
+  return factories
+    .filter((factory) => factory.repositories.includes(repo))
+    .flatMap((factory) => factory.triggers.filter(isScheduleTrigger).map((trigger) => ({ factory, trigger })))
+    .filter(({ trigger }) => trigger.every === "day" || isMonday(date))
+    .filter(({ trigger }) => !openTitles.some((title) => title.startsWith(trigger.title)));
+}
+
+/** Opens the issue for each schedule trigger due on a date and adds its label, printing one line per trigger. */
+function tick(repo: string, date: string): void {
+  const factories = readFactories();
+  const openTitles: string[] = JSON.parse(
+    gh(["api", "--paginate", "--slurp", `repos/${repo}/issues?state=open&per_page=100`]),
+  )
+    .flat()
+    .filter((issue: { pull_request?: unknown }) => !issue.pull_request)
+    .map((issue: { title: string }) => issue.title);
+  const dueNow = due(factories, repo, date, openTitles);
+  for (const factory of factories.filter((f) => f.repositories.includes(repo))) {
+    for (const trigger of factory.triggers.filter(isScheduleTrigger)) {
+      const id = `${factory.name}/${trigger.name}`;
+      if (!dueNow.some((d) => d.trigger === trigger)) {
+        const open = openTitles.find((title) => title.startsWith(trigger.title));
+        console.log(open !== undefined ? `skipped      ${id}: an open issue titled "${open}" starts with "${trigger.title}"` : `skipped      ${id}: not due on ${date}`);
+        continue;
+      }
+      const created = JSON.parse(
+        gh(["api", "--method", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify({ title: `${trigger.title} (${date})`, body: trigger.issue })),
+      );
+      // A separate call, made with the App's token, so the label event starts the factory's workflow.
+      gh(["api", "--method", "POST", `repos/${repo}/issues/${created.number}/labels`, "-f", `labels[]=${trigger.label}`, "--silent"]);
+      console.log(`created      ${id}: ${created.html_url}`);
+    }
+  }
 }
 
 /** Creates or updates the state labels, the trigger labels of every factory serving the repository, and the
@@ -221,7 +294,7 @@ function triggerLabels(): string[] {
 function setup(repo: string): void {
   const triggers = readFactories()
     .filter((factory) => factory.repositories.includes(repo))
-    .flatMap((factory) => factory.triggers);
+    .flatMap((factory) => factory.triggers.filter(isLabelTrigger));
   const labels = [
     ...triggers.map(({ label, color, description }) => ({ label, color, description })),
     ...Object.entries(STATES).map(([label, { color, description }]) => ({ label, color, description })),
@@ -245,8 +318,19 @@ function setup(repo: string): void {
 
 async function main(argv: string[]): Promise<void> {
   const markdown = argv.includes("--markdown");
-  const args = argv.filter((arg) => arg !== "--markdown");
+  const dateAt = argv.indexOf("--date");
+  const dateArg = dateAt === -1 ? undefined : argv[dateAt + 1];
+  const args = argv.filter((arg, i) => arg !== "--markdown" && !(dateAt !== -1 && (i === dateAt || i === dateAt + 1)));
   const [command, repo, issue] = args;
+  if (command === "tick" && repo) {
+    const date = dateAt === -1 ? new Date().toISOString().slice(0, 10) : dateArg;
+    if (date === undefined || !isDate(date)) {
+      console.error("tick: --date must be a real date written YYYY-MM-DD");
+      process.exit(2);
+    }
+    tick(repo, date);
+    return;
+  }
   if (command === "status" && repo) {
     statusCommand(repo, markdown);
     return;
@@ -272,7 +356,7 @@ async function main(argv: string[]): Promise<void> {
   const [, , , factoryName, triggerName, code, outputFile, runUrl] = args;
   if (command === "report" && repo && issue && /^\d+$/.test(code ?? "") && outputFile && runUrl) {
     const factory = readFactories().find((f) => f.name === factoryName);
-    const trigger = factory?.triggers.find((t) => t.name === triggerName);
+    const trigger = factory?.triggers.filter(isLabelTrigger).find((t) => t.name === triggerName);
     if (factory && trigger) {
       // The count lives in the issue's timeline, like every other queue state.
       const comments = JSON.parse(gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${issue}/comments`])).flat();
@@ -307,9 +391,9 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   console.error(
-    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown]",
+    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown] | tick <owner/repo> [--date YYYY-MM-DD]",
   );
   process.exit(2);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

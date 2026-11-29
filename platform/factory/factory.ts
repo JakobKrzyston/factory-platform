@@ -1,5 +1,6 @@
 /** Reads a factory definition, the directory `factories/<name>/` (TL-17): its `factory.yaml` and the triggers
- *  under `triggers/<trigger>/`. Exports readFactory, readFactories, route, parseSettings and END.
+ *  under `triggers/<trigger>/`, which are label triggers or schedule triggers. Exports readFactory, readFactories,
+ *  route, parseSettings, isLabelTrigger, isScheduleTrigger and END.
  *  Every field is described in factories/README.md. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -12,7 +13,7 @@ export const FACTORIES_DIR = fileURLToPath(new URL("../../factories", import.met
 export const END = "factory:in-review";
 
 /** What one label starts: the agent it runs and the label its success moves the issue to. */
-export type Trigger = {
+export type LabelTrigger = {
   /** The trigger's folder name under `triggers/`. */
   name: string;
   on: "label";
@@ -28,6 +29,26 @@ export type Trigger = {
   /** question.md, if any: added to the comment when the agent stops to ask a question. */
   question: string | null;
 };
+
+/** What opens an issue on a schedule: it creates the issue and adds `label`, which a label trigger of the same
+ *  factory answers. It has no agent of its own. */
+export type ScheduleTrigger = {
+  /** The trigger's folder name under `triggers/`. */
+  name: string;
+  on: "schedule";
+  every: "day" | "week";
+  /** The label added to the new issue: the `label` of a label trigger in the same factory. */
+  label: string;
+  /** The new issue's title, before ` (YYYY-MM-DD)` is appended. */
+  title: string;
+  /** issue.md: the new issue's body. */
+  issue: string;
+};
+
+export type Trigger = LabelTrigger | ScheduleTrigger;
+
+export const isLabelTrigger = (trigger: Trigger): trigger is LabelTrigger => trigger.on === "label";
+export const isScheduleTrigger = (trigger: Trigger): trigger is ScheduleTrigger => trigger.on === "schedule";
 
 export type Factory = {
   /** The factory's folder name under `factories/`. */
@@ -91,10 +112,29 @@ function folders(dir: string): string[] {
     .sort();
 }
 
+function readScheduleTrigger(dir: string): ScheduleTrigger {
+  const file = join(dir, "trigger.yaml");
+  const { string } = readSettings(file, { string: ["on", "every", "label", "title"] });
+  const every = string("every");
+  if (every !== "day" && every !== "week") throw new Error(`${file}: every must be day or week, not ${every}`);
+  const label = string("label");
+  const title = string("title");
+  const issueFile = join(dir, "issue.md");
+  if (!existsSync(issueFile)) throw new Error(`${issueFile}: a schedule trigger needs an issue.md, the body of the issue it opens`);
+  const issue = readFileSync(issueFile, "utf8");
+  if (issue.trim() === "") throw new Error(`${issueFile}: is empty; it is the body of the issue the trigger opens`);
+  for (const extra of ["comment.md", "question.md"]) {
+    if (existsSync(join(dir, extra))) throw new Error(`${join(dir, extra)}: a schedule trigger has no ${extra}; the label trigger it names has one`);
+  }
+  return { name: basename(dir), on: "schedule", every, label, title, issue };
+}
+
 function readTrigger(dir: string): Trigger {
   const file = join(dir, "trigger.yaml");
+  const on = parseSettings(readFileSync(file, "utf8"), file).get("on");
+  if (on === "schedule") return readScheduleTrigger(dir);
+  if (on !== "label") throw new Error(`${file}: on must be label or schedule`);
   const { string, optional } = readSettings(file, { string: ["on", "label", "agent", "next", "color", "description", "rework"] });
-  if (string("on") !== "label") throw new Error(`${file}: on must be label, the only kind of trigger so far`);
   const label = string("label");
   if (!label.startsWith("factory:")) throw new Error(`${file}: label must start with factory:, the queue's prefix`);
   const color = string("color");
@@ -122,15 +162,16 @@ function readTrigger(dir: string): Trigger {
  *    dir: the factory's directory, `factories/<name>/`.
  *  Returns: the factory, its triggers sorted by folder name.
  *  Raises: if a file is missing or malformed, a trigger calls an agent with no `agents/<agent>/agent.md`, two
- *  triggers share a label, a trigger's next is neither another trigger's label nor `factory:in-review`, the
+ *  triggers share a label, a schedule trigger's label is no label trigger's, a trigger's next is neither another trigger's label nor `factory:in-review`, the
  *  chain loops, or the foreman is not the agent of the one trigger that no other leads to. */
 export function readFactory(dir: string): Factory {
   const file = join(dir, "factory.yaml");
   const { string, list } = readSettings(file, { string: ["foreman"], list: ["repositories"] });
   const agents = folders(join(dir, "agents")).filter((agent) => existsSync(join(dir, "agents", agent, "agent.md")));
-  const triggers = folders(join(dir, "triggers")).map((name) => readTrigger(join(dir, "triggers", name)));
+  const all = folders(join(dir, "triggers")).map((name) => readTrigger(join(dir, "triggers", name)));
+  const triggers = all.filter(isLabelTrigger);
   const name = basename(dir);
-  const byLabel = new Map<string, Trigger>();
+  const byLabel = new Map<string, LabelTrigger>();
 
   for (const trigger of triggers) {
     if (byLabel.has(trigger.label)) throw new Error(`${name}: two triggers have the label ${trigger.label}`);
@@ -147,7 +188,7 @@ export function readFactory(dir: string): Factory {
     if (trigger.rework === trigger.label) throw new Error(`${name}: trigger ${trigger.name} sends rework to its own label ${trigger.label}`);
     // Every chain ends with a human: following next from any trigger must reach END.
     const seen = new Set<string>();
-    for (let at: Trigger | undefined = trigger; at; at = byLabel.get(at.next)) {
+    for (let at: LabelTrigger | undefined = trigger; at; at = byLabel.get(at.next)) {
       if (seen.has(at.label)) throw new Error(`${name}: the chain from ${trigger.label} loops back to ${at.label}`);
       seen.add(at.label);
     }
@@ -155,12 +196,18 @@ export function readFactory(dir: string): Factory {
 
   const entries = triggers.filter((trigger) => !triggers.some((other) => other.next === trigger.label));
   if (entries.length !== 1) throw new Error(`${name}: needs exactly one trigger that no other leads to; found ${entries.length}`);
+  // A schedule trigger starts nothing itself: its label must be one a label trigger answers.
+  for (const trigger of all.filter(isScheduleTrigger)) {
+    if (!byLabel.has(trigger.label)) {
+      throw new Error(`${name}: triggers/${trigger.name}/trigger.yaml: label ${trigger.label} is not the label of a label trigger`);
+    }
+  }
   const foreman = string("foreman");
   if (entries[0].agent !== foreman) {
     throw new Error(`${name}: the foreman is ${foreman}, but the entry trigger ${entries[0].label} calls ${entries[0].agent}`);
   }
 
-  return { name, repositories: list("repositories"), foreman, agents, triggers };
+  return { name, repositories: list("repositories"), foreman, agents, triggers: all };
 }
 
 /** Reads every factory, each folder under `root` that holds a factory.yaml.
@@ -183,10 +230,10 @@ export function readFactories(root: string = FACTORIES_DIR): Factory[] {
  *    label: the label that was added.
  *  Returns: the factory serving the repository and its trigger on that label, or null if none.
  *  Raises: if two factories serving the repository trigger on the same label. */
-export function route(factories: Factory[], repo: string, label: string): { factory: Factory; trigger: Trigger } | null {
+export function route(factories: Factory[], repo: string, label: string): { factory: Factory; trigger: LabelTrigger } | null {
   const matches = factories.flatMap((factory) =>
     factory.repositories.includes(repo)
-      ? factory.triggers.filter((trigger) => trigger.label === label).map((trigger) => ({ factory, trigger }))
+      ? factory.triggers.filter(isLabelTrigger).filter((trigger) => trigger.label === label).map((trigger) => ({ factory, trigger }))
       : [],
   );
   if (matches.length > 1) throw new Error(`${label} on ${repo} starts ${matches.map((m) => m.factory.name).join(" and ")}`);

@@ -53,6 +53,22 @@ test("a valid factory has no problems", () => {
   assert.deepEqual(validateFactory(write(demo())), []);
 });
 
+const scheduleYaml = (extra = "") => `on: schedule\nevery: week\nlabel: factory:go\ntitle: Weekly check\n${extra}`;
+const withSchedule = (changes: Record<string, string> = {}): Record<string, string> =>
+  demo({ "triggers/weekly/trigger.yaml": scheduleYaml(), "triggers/weekly/issue.md": "Check the docs.\n", ...changes });
+
+test("a factory with a valid schedule trigger has no problems", () => {
+  assert.deepEqual(validateFactory(write(withSchedule())), []);
+});
+
+test("a schedule trigger's problems name the file", () => {
+  const problems = (changes: Record<string, string>) => validateFactory(write(withSchedule(changes))).join("\n");
+  assert.match(problems({ "triggers/weekly/trigger.yaml": scheduleYaml().replace("week", "month") }), /triggers\/weekly\/trigger.yaml: every must be day or week/);
+  assert.match(problems({ "triggers/weekly/trigger.yaml": scheduleYaml().replace("factory:go", "factory:nowhere") }), /triggers\/weekly\/trigger.yaml: label factory:nowhere/);
+  assert.match(problems({ "triggers/weekly/issue.md": "" }), /triggers\/weekly\/issue.md: a schedule trigger needs an issue.md/);
+  assert.match(problems({ "triggers/weekly/trigger.yaml": scheduleYaml("agent: plan\n") }), /triggers\/weekly\/trigger.yaml: unknown fields: agent/);
+});
+
 /** The demo factory with a review trigger after build, whose rework goes to `rework`. */
 const withReview = (rework: string, extra: Record<string, string> = {}): Record<string, string> => ({
   "agents/check/agent.md": agent("review"),
