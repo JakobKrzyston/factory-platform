@@ -52,7 +52,7 @@ The rules are `RULES` in `gate.ts`, one per measure: a direction and a tolerance
 | `cost` | lower | 0.25 | ≤ 1 |
 | `findings` | not gated | - | - |
 
-A gated scorer also regresses when a run it scored before, a case and role, has no score after: a stage that stopped running would otherwise drop out of the mean. A measure with no rule is refused, so a new measure cannot pass ungated by being left out.
+A gated scorer also regresses when a run it scored before, a case and role, has no score after: a stage that stopped running would otherwise drop out of the mean. A measure with no rule is refused, so a new measure cannot pass ungated by being left out. A run that ended `failed` after, but ran and did not fail before, blocks the PR too. It reports a cost, often 0, and no other score, so no scorer would see it.
 
 The comment, for a head that failed one case's checks:
 

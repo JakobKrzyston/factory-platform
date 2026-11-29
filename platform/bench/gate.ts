@@ -1,7 +1,7 @@
 /** The benchmark gate on meta-pull requests (TL-23). A meta-PR is one whose every changed file is under
  *  `factories/`. The gate benchmarks each factory it changes twice: before (the PR's merge-base) and after (its
  *  head). It compares each scorer's mean and blocks the PR when one regressed beyond the tolerance stated in RULES.
- *  Exports RULES, metaChange, compare, formatComment and gate.
+ *  Exports RULES, metaChange, compare, newFailures, formatComment and gate.
  *
  *  pnpm bench-gate <base-ref> <head-ref> --out <file> [--case <id>] [--max-usd <n>]
  *  pnpm bench-gate <base-ref> <head-ref> --classify
@@ -64,7 +64,10 @@ export type Row = {
   regressed: boolean;
 };
 
-export type FactoryReport = { factory: string; rows: Row[]; before: Result[]; after: Result[] };
+/** A benchmarked factory: its scorer rows, its newly failed runs, and each side's results. */
+export type FactoryReport = { factory: string; rows: Row[]; failed: string[]; before: Result[]; after: Result[] };
+
+const blocks = (report: FactoryReport) => report.failed.length > 0 || report.rows.some((row) => row.regressed);
 
 const git = (root: string, args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
@@ -167,6 +170,20 @@ export function compare(scorers: Scorer[], before: Result[], after: Result[]): R
   });
 }
 
+/** Finds the runs that ended `failed` after but ran and did not fail before. A failed run still reports a cost, often
+ *  0, and no other score, so no scorer sees it get worse. When an earlier stage fails, the lost-runs rule in compare
+ *  catches it, but nothing runs after the last stage, so a broken review agent would otherwise pass.
+ *
+ *  Args:
+ *    before: the merge-base's results.
+ *    after: the head's results.
+ *  Returns: the runs, as `<case> <role>`, in the after side's order. */
+export function newFailures(before: Result[], after: Result[]): string[] {
+  const key = (r: Result) => `${r.case} ${r.role}`;
+  const ranAndDidNotFail = new Set(before.filter((r) => r.outcome !== "failed" && r.outcome !== "skipped").map(key));
+  return after.filter((r) => r.outcome === "failed" && ranAndDidNotFail.has(key(r))).map(key);
+}
+
 const short = (sha: string) => sha.slice(0, 7);
 // Three significant figures, so that a triage run's cost of a fraction of a cent and its bound do not round alike.
 const figures = (n: number) => String(Number(n.toPrecision(3)));
@@ -179,18 +196,17 @@ const value = (n: number | null) => (n === null ? "-" : figures(n));
  *    reports: one per benchmarked factory.
  *  Returns: the comment's Markdown. Its first line marks it, so a later run edits it instead of adding another. */
 export function formatComment(change: Extract<Change, { meta: true }>, reports: FactoryReport[]): string {
-  const blocked = reports.some((r) => r.rows.some((row) => row.regressed));
+  const blocked = reports.some(blocks);
   const lines = [
     "<!-- bench-gate -->",
     `## Benchmark gate: ${blocked ? "blocked" : "passed"}`,
     "",
-    `Each factory this PR changes was benchmarked before, at the merge-base \`${short(change.mergeBase)}\`, and after, at the head \`${short(change.head)}\`. Both were graded by the same scorers, the base branch's. A scorer's mean is taken over the runs both versions scored. It regresses when its after is outside the allowed bound, or when a run it scored before was not scored after. The tolerances are in \`platform/bench/gate.ts\`.`,
+    `Each factory this PR changes was benchmarked before, at the merge-base \`${short(change.mergeBase)}\`, and after, at the head \`${short(change.head)}\`. Both were graded by the same scorers, the base branch's. A scorer's mean is taken over the runs both versions scored. It regresses when its after is outside the allowed bound, or when a run it scored before was not scored after. A run that failed after but not before also blocks. The tolerances are in \`platform/bench/gate.ts\`.`,
   ];
   for (const report of reports) {
-    const regressed = report.rows.filter((row) => row.regressed);
     lines.push(
       "",
-      `### factories/${report.factory}: ${regressed.length ? "blocked" : "passed"}`,
+      `### factories/${report.factory}: ${blocks(report) ? "blocked" : "passed"}`,
       "",
       "| Scorer | Before | After | Allowed | Runs | Verdict |",
       "| --- | --- | --- | --- | --- | --- |",
@@ -207,6 +223,7 @@ export function formatComment(change: Extract<Change, { meta: true }>, reports: 
     if (lost.length) {
       lines.push("", ...lost.map((row) => `- ${row.scorer} scored these before but not after: ${row.lost.join(", ")}.`));
     }
+    if (report.failed.length) lines.push("", `- **Failed after but not before:** ${report.failed.join(", ")}.`);
     lines.push(
       "",
       "<details><summary>Every run</summary>",
@@ -257,13 +274,16 @@ export async function gate(
     const scorers = readScorers(join(root, "factories", factory, "scorers"));
     const before = await run(root, factory, change.mergeBase, cases, maxUsd);
     const after = await run(root, factory, change.head, cases, maxUsd);
-    reports.push({ factory, rows: compare(scorers, before, after), before, after });
+    reports.push({ factory, rows: compare(scorers, before, after), failed: newFailures(before, after), before, after });
   }
-  const regressed = reports.flatMap((r) => r.rows.filter((row) => row.regressed).map((row) => `factories/${r.factory} ${row.scorer}`));
+  const reasons = reports.flatMap((r) => [
+    ...r.rows.filter((row) => row.regressed).map((row) => `factories/${r.factory} ${row.scorer} regressed`),
+    ...r.failed.map((run) => `factories/${r.factory} ${run} failed`),
+  ]);
   return {
-    blocked: regressed.length > 0,
+    blocked: reasons.length > 0,
     comment: formatComment(change, reports),
-    summary: regressed.length ? `blocked: ${regressed.join(", ")} regressed` : "passed",
+    summary: reasons.length ? `blocked: ${reasons.join(", ")}` : "passed",
   };
 }
 

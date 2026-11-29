@@ -28,7 +28,7 @@ TL-22 has not shipped, so no meta-PR exists yet. I expected the work to be in de
 
 **A symbolic link is refused.** While reviewing the diff I noticed `run-issue.sh` reads `agent.md` and the skills with the API key in its own environment. A meta-PR that replaced a definition with a link to `/proc/self/environ` would put that environment into an agent's prompt. `metaChange` refuses a changed path that is a link or a submodule, and that fails the gate rather than passing it. `pnpm validate-factory` does not check for links, and the production runs only ever read `main`'s definitions, which a person reviewed.
 
-**A failed stage is cheaper.** See the numbers: on a triage-only case, a head whose triage agent named a model that does not exist failed in 2 seconds for $0 and passed. No scorer grades a stage's outcome, and `cost` treats a run that did nothing as an improvement. On a case whose later stages depend on triage, the lost-runs rule catches it. A triage-only or spec-only case cannot. An `outcome` measure, or a cost measure that leaves out failed runs, is a scorer change (TL-16's area), so it is a follow-up, not part of this gate.
+**A failed stage is cheaper, so a newly failed run blocks.** See the numbers: on a triage-only case, a head whose triage agent named a model that does not exist failed in 2 seconds for $0 and passed. A failed run still reports a cost, often 0, and no other score, so `cost` reads it as an improvement. On a case whose later stages depend on triage, the lost-runs rule catches it. Nothing runs after review, though, so a broken review agent passed every case. The gate now blocks any run that ended `failed` after but ran and did not fail before (`newFailures`). It does not count `needs_human` after `done`: case 55's triage did exactly that with no change at all. A stage that still finishes but answers worse is invisible to the four scorers. That needs an outcome measure, which is #130.
 
 ## What the numbers said
 
@@ -42,7 +42,7 @@ Each run is `pnpm bench-gate` on this Mac, from this branch's checkout at `a997c
 
 Both runs ended `needs_human`. The merge-base's triage of this case ran again in the next probe and ended `done`, at $0.00231 against $0.00359 the first time. That is a 36% spread with no change at all, so on a one-case run the 25% cost tolerance would flag noise. Across the whole benchmark, the spec, implement and review runs, at 3 to 8 cents, dominate the mean. 25% is a starting value, to revisit once real meta-PRs give a spread. A triage run's outcome on this case also changes from run to run, and nothing grades it yet.
 
-**A broken model, on a triage-only case, passes.** `model: no-such-model`, `--case 55`. After: `failed` in 2s, cost 0. Verdict `ok`, exit 0. That is the gap above.
+**A broken model, on a triage-only case, passes.** `model: no-such-model`, `--case 55`. After: `failed` in 2s, cost 0. Verdict `ok`, exit 0: the gap above. With the newly-failed-run rule, the same probe at `f502ed0` is blocked (exit 1, "55-chain-ends-in-review triage failed"), with `cost` still `ok`.
 
 **The same broken model, on a case with a full chain, is blocked.** `--case 52` (triage, spec, implement, review), exit 1, $0.14 and 60 seconds of agent time. Before, all four stages ended `done` and implement's patch passed the case's checks. After, triage failed in 2 seconds, so the case ended there:
 
