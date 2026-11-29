@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { type Scorer, formatScore, readScorers } from "../scorers/scorers";
+import { type Scorer, readScorers } from "../scorers/scorers";
 import { type Result, bench, formatSummary } from "./bench";
 import { type Case, readCases } from "./cases";
 
@@ -157,7 +157,9 @@ export function compare(scorers: Scorer[], before: Result[], after: Result[]): R
 }
 
 const short = (sha: string) => sha.slice(0, 7);
-const value = (n: number | null) => (n === null ? "-" : formatScore(n));
+// Three significant figures, so that a triage run's cost of a fraction of a cent and its bound do not round alike.
+const figures = (n: number) => String(Number(n.toPrecision(3)));
+const value = (n: number | null) => (n === null ? "-" : figures(n));
 
 /** Formats the gate's PR comment: per factory, a table with each scorer's before and after, then every run.
  *
@@ -171,7 +173,7 @@ export function formatComment(change: Extract<Change, { meta: true }>, reports: 
     "<!-- bench-gate -->",
     `## Benchmark gate: ${blocked ? "blocked" : "passed"}`,
     "",
-    `Each factory this PR changes was benchmarked before, at the merge-base \`${short(change.mergeBase)}\`, and after, at the head \`${short(change.head)}\`, and graded by \`main\`'s scorers. A scorer's mean is taken over the runs both versions scored. It regresses when its after is outside the allowed bound, or when a run it scored before was not scored after. The tolerances are in \`platform/bench/gate.ts\`.`,
+    `Each factory this PR changes was benchmarked before, at the merge-base \`${short(change.mergeBase)}\`, and after, at the head \`${short(change.head)}\`. Both were graded by the same scorers, the base branch's. A scorer's mean is taken over the runs both versions scored. It regresses when its after is outside the allowed bound, or when a run it scored before was not scored after. The tolerances are in \`platform/bench/gate.ts\`.`,
   ];
   for (const report of reports) {
     const regressed = report.rows.filter((row) => row.regressed);
@@ -182,9 +184,11 @@ export function formatComment(change: Extract<Change, { meta: true }>, reports: 
       "| Scorer | Before | After | Allowed | Runs | Verdict |",
       "| --- | --- | --- | --- | --- | --- |",
       ...report.rows.map((row) => {
-        const allowed = row.allowed ? `${row.allowed.op === ">=" ? "≥" : "≤"} ${formatScore(row.allowed.value)}` : "-";
+        const allowed = row.allowed ? `${row.allowed.op === ">=" ? "≥" : "≤"} ${figures(row.allowed.value)}` : "-";
         const runs = row.lost.length ? `${row.compared}, ${row.lost.length} lost` : String(row.compared);
-        const verdict = row.regressed ? "**regressed**" : RULES[row.measure].better ? "ok" : "not gated";
+        let verdict = row.compared === 0 && !row.regressed ? "no runs" : "ok";
+        if (!RULES[row.measure].better) verdict = "not gated";
+        if (row.regressed) verdict = "**regressed**";
         return `| ${row.scorer} | ${value(row.before)} | ${value(row.after)} | ${allowed} | ${runs} | ${verdict} |`;
       }),
     );
