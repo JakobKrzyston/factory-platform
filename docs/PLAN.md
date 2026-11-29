@@ -58,7 +58,7 @@ An MCP server over Throughline's API so a factory agent can read the requirement
 
 ### TL-35: Health check for the GitHub-to-Throughline webhook
 
-infrastructure · platform · 2026-Q4
+infrastructure · platform · 2026-Q4 · done
 
 A command, run daily, that reports the Throughline App's recent webhook deliveries and proves the webhook URL still gets past Vercel protection. TL-2's link failed silently four times: protection rejects a request before the function runs, so only GitHub's Recent Deliveries showed it (issue #32).
 

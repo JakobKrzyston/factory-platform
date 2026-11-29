@@ -93,6 +93,7 @@ export const OUTCOMES: Outcome[] = [
         workType: "infrastructure",
         team: "platform",
         target: "2026-Q4",
+        status: "done",
         acceptance: [
           "One command reports the status code and time of the App's most recent webhook deliveries, and exits non-zero if the latest one failed.",
           "The same command confirms that a signed-out POST to the webhook URL, bypass included, reaches Throughline rather than a 401 from Vercel.",
