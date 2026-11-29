@@ -88,4 +88,15 @@ Total: $0.20 and 85s for the docs chain, plus $0.0015 for the code-issue triage.
 
 **What that shows, and what it does not.** One issue per path proves that the docs factory runs and that its prompts change what the agents do. Triage turns code away, spec names sources, and implement stays on the named pages. It says nothing about how often they do. That needs docs cases in the benchmark, which is follow-up 2. The reviewer's shortcut of trusting the spec's citations for three facts is a single run. If benchmark runs show it again, the review prompt is the place to fix it.
 
-**Not checked here: the live workflow.** `issues` events run the workflow from `main`, and the `factory` environment deploys from `main` only. So the docs labels first start a run once this branch merges and `pnpm queue setup JakobKrzyston/factory-platform` has created them. The first live `factory:docs` issue completes the first acceptance criterion on GitHub itself.
+**The live workflow, after merge.** `issues` events run the workflow from `main`, and the `factory` environment deploys from `main` only. So the docs labels could first start a run once this branch merged (#84) and `pnpm queue setup JakobKrzyston/factory-platform` had created them. The first live run was #100, a docs issue about the same gap as the replayed one: the README does not say how to run another factory by hand. Adding `factory:docs` at 23:56 UTC on 28 November started the chain, and each stage's label started the next. Every `run` job had `FACTORY: docs`, and the issue comments name "the docs factory's" agent.
+
+| Stage | Actions run | Model | Cost | Agent time | Result |
+| --- | --- | --- | --- | --- | --- |
+| triage | [46203986874](https://github.com/JakobKrzyston/factory-platform/actions/runs/46203986874) | Haiku | $0.003 | 8s | Ready for spec. Named the **Try it** block of `README.md` and the files it must agree with. |
+| spec | [46204077040](https://github.com/JakobKrzyston/factory-platform/actions/runs/46204077040) | Sonnet | $0.039 | 9s | Five acceptance criteria. |
+| implement | [46204163434](https://github.com/JakobKrzyston/factory-platform/actions/runs/46204163434) | Sonnet | $0.050 | 25s | #104: three lines added to `README.md`, and nothing else. The gate passed on the first attempt. |
+| review | [46204283775](https://github.com/JakobKrzyston/factory-platform/actions/runs/46204283775) | Sonnet | $0.028 | 6s | Nothing blocking. One nit: the new comment's column. |
+
+Total: $0.12 in agent costs. It took about five and a half minutes from the label to the review comment. A person reviewed #104 and merged it at 00:03 UTC, and the `done` job moved #100 to `factory:done` and closed it. Twenty minutes earlier, the code factory had run `factory:review` on #89 in the same repository ([46203170634](https://github.com/JakobKrzyston/factory-platform/actions/runs/46203170634), `FACTORY: code`). So both factories run from one repository on their own labels, on GitHub as well as locally. That is the first acceptance criterion.
+
+This run cost less than the local replay ($0.12 against $0.20), but #100 is narrower (one page, and the issue spells out the lines to add) and each is a single run. Comparing them needs the benchmark cases of follow-up 2.
