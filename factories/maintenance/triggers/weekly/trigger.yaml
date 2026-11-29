@@ -1,0 +1,5 @@
+# Every Monday (UTC) `pnpm queue tick` opens an issue with this title and adds factory:drift. Fields: factories/README.md.
+on: schedule
+every: week
+label: factory:drift
+title: Weekly documentation drift check
