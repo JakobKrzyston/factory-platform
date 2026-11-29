@@ -91,6 +91,8 @@ test("weekly metrics: cost per PR, median time per role, gate pass rates and rew
     { id: "4", started_at: "2026-11-11T09:00:00Z", status: "failed", cost_usd: 2, wall_seconds: 120 },
     { id: "5", role: "review", started_at: "2026-11-11T10:00:00Z", pr: 2, cost_usd: 0.5, wall_seconds: 60, review_findings: 0 },
     { id: "6", role: "review", started_at: "2026-11-12T10:00:00Z", pr: 1, cost_usd: 0.5, wall_seconds: 180, review_findings: 3 },
+    // The cross-family review (#113) is a run of its own, but not one of the factory's reviews.
+    { id: "9", role: "review-xf", started_at: "2026-11-12T11:00:00Z", pr: 1, review_findings: 4 },
     // Nothing in the week of Nov 16. Week of Nov 23: one run whose cost is unknown. Week of Nov 30: money spent
     // and no PR, which has no cost per PR but must not hide the spend.
     { id: "7", started_at: "2026-11-23T09:00:00Z", pr: 3, wall_seconds: 60, checks_passed: true },
@@ -101,11 +103,11 @@ test("weekly metrics: cost per PR, median time per role, gate pass rates and rew
 
   assert.deepEqual(dashboard.weeks, ["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]);
   // Run 1 says implement and the rest implementer, from before TL-7: one role either way.
-  assert.deepEqual(dashboard.roles, ["implement", "review"]);
+  assert.deepEqual(dashboard.roles, ["implement", "review", "review-xf"]);
   const [first, empty, third, noPr] = dashboard.factories.get("code") ?? [];
   assert.deepEqual(first, {
     week: "2026-11-09",
-    runs: 6,
+    runs: 7,
     prs: 2,
     totalCost: 7,
     costPerPr: 3.5,

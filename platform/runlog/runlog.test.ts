@@ -127,6 +127,30 @@ test("a review run records its findings on the PR it reviewed, and no head_sha",
   assert.deepEqual({ ...row }, { role: "review", pr: 47, head_sha: null, review_findings: 3, checks_passed: null });
 });
 
+test("a run with no transcript, such as the cross-family review, records the measurements it reports (#113)", async () => {
+  const db = await freshLog();
+  await startRun(db, { ...RUN, role: "review-xf", model: "openai/gpt-6.2-sol-20261117" });
+  const reported = { input_tokens: 5789, output_tokens: 898, cost_usd: 0.0235, pr: 118, review_findings: 3 };
+  assert.equal(await finishRun(db, RUN.id, "done", undefined, reported), true);
+  const [row] = await db.query(
+    "SELECT model, pr, head_sha, input_tokens, output_tokens, cache_read_tokens, cost_usd, review_findings, status FROM runs",
+  );
+  assert.deepEqual(
+    { ...row },
+    {
+      model: "openai/gpt-6.2-sol-20261117",
+      pr: 118,
+      head_sha: null,
+      input_tokens: 5789,
+      output_tokens: 898,
+      cache_read_tokens: null,
+      cost_usd: 0.0235,
+      review_findings: 3,
+      status: "done",
+    },
+  );
+});
+
 test("a fallback finish leaves an ended row alone, and a run that never started anything still ends", async () => {
   const db = await freshLog();
   await startRun(db, RUN);

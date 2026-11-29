@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { ROLE as CROSS_REVIEW_ROLE } from "../crossreview/crossreview";
 import { DEFAULT_SQLITE_PATH } from "../runlog/migrate";
 import { type RunLog, openRunLog } from "../runlog/runlog";
 import { formatScore } from "../scorers/scorers";
@@ -187,8 +188,9 @@ function measureWeek(week: string, runs: Run[]): Week {
     costPerPr: prs.size && totalCost !== null ? totalCost / prs.size : null,
     medianMinutesByRole,
     checksPassRate: rate(runs.map((r) => r.checks_passed)),
-    // A run with review_findings is a review; it passes when it found nothing.
-    reviewPassRate: rate(runs.map((r) => (r.review_findings === null ? null : r.review_findings === 0))),
+    // A run with review_findings is a review; it passes when it found nothing. The cross-family review (#113) is a
+    // second opinion on the factory's work, not the factory's own review, so it is left out.
+    reviewPassRate: rate(runs.map((r) => (r.review_findings === null || r.role === CROSS_REVIEW_ROLE ? null : r.review_findings === 0))),
     reworkRate: rate([...reworkByPr.values()]),
   };
 }

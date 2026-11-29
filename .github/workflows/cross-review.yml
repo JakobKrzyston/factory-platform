@@ -1,0 +1,50 @@
+# The cross-family review (#113, platform/crossreview/). Each push to a factory PR gets a second review from a model
+# outside the Claude family, through OpenRouter, posted as a comment. It is advisory: it never approves, it sets no
+# status, and the queue never reads it, so a blocking finding here does not send the PR back (#91 reads only the
+# factory App's review).
+#
+# pull_request_target, not pull_request: OPENROUTER_API_KEY lives in the `factory` environment, which deploys from
+# main only (#33), and this event runs main's workflow on main's checkout. The PR's code is never checked out or run:
+# the spec and the diff are read through GitHub's API and sent to the model as text. A `pull_request` job that
+# installed the branch would hand the key to agent-written code (a .pnpmfile.cjs, a package.json script).
+name: Cross-family review
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  # The comment: GITHUB_TOKEN needs pull-requests: write to comment on a PR, even through the issues API (#127). It
+  # cannot approve one: the repository does not let Actions approve PRs.
+  pull-requests: write
+
+jobs:
+  review:
+    # Factory branches from this repository only: a fork's PR would spend the key on anyone's diff.
+    if: startsWith(github.event.pull_request.head.ref, 'factory/issue-') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: factory
+    # One review per PR at a time, and every head gets its own: a cancelled run would leave its row running.
+    concurrency:
+      group: cross-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    timeout-minutes: 15
+    steps:
+      # The default ref for pull_request_target is the base branch, so this is main's code, not the PR's.
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # The factory App's login, whose spec comments are trusted. factory.yml reads it from the App's token; this
+          # job never acts as the App, so it has none.
+          FACTORY_BOT: factory-application[bot]
+        run: pnpm exec tsx platform/crossreview/crossreview.ts "${{ github.repository }}" "${{ github.event.pull_request.number }}"

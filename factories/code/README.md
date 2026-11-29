@@ -7,6 +7,7 @@ factory.yaml                 serves JakobKrzyston/factory-platform; the foreman 
 agents/                      triage, spec, implement, review (agents/README.md)
 triggers/                    the chain below, one folder per label (triggers/README.md)
 skills/pr-description/       how implement writes the PR description its gate checks
+reviewers/cross-family/      the second, non-Claude review of every factory PR, posted as a comment (#113)
 scorers/                     empty until TL-16
 ```
 

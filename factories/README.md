@@ -14,6 +14,7 @@ factories/<name>/
   triggers/<trigger>/question.md    optional: added to the comment when that agent asks a question
   scorers/<scorer>/scorer.md        how a benchmark result is graded (TL-16)
   skills/<skill>/SKILL.md           skills shared by every agent in the factory
+  reviewers/<reviewer>/reviewer.md  optional: a reviewer outside Claude Code, its pinned model and prompt (#113)
 ```
 
 `platform/factory/factory.ts` reads `factory.yaml` and the triggers, and refuses a factory whose files are missing or malformed or whose chain does not end with a human. `platform/agents/agent.ts` reads `agent.md`. Both refuse an unknown field.
