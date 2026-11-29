@@ -53,7 +53,15 @@ test("a valid factory has no problems", () => {
   assert.deepEqual(validateFactory(write(demo())), []);
 });
 
-const scheduleYaml = (extra = "") => `on: schedule\nevery: week\nlabel: factory:go\ntitle: Weekly check\n${extra}`;
+test("a factory with an issues agent passes, and the same agent with Edit is refused with the reason", () => {
+  const issues = (tools: string) => agent("issues").replace("tools: Read", `tools: ${tools}`);
+  assert.deepEqual(validateFactory(write(demo({ "agents/scout/agent.md": issues("Read, Bash") }))), []);
+  const problems = validateFactory(write(demo({ "agents/scout/agent.md": issues("Read, Edit") })));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /an issues agent may not have Edit or Write/);
+});
+
+const scheduleYaml =(extra = "") => `on: schedule\nevery: week\nlabel: factory:go\ntitle: Weekly check\n${extra}`;
 const withSchedule = (changes: Record<string, string> = {}): Record<string, string> =>
   demo({ "triggers/weekly/trigger.yaml": scheduleYaml(), "triggers/weekly/issue.md": "Check the docs.\n", ...changes });
 

@@ -47,6 +47,7 @@ export const STATES = {
   "factory:in-progress": { color: "FBCA04", description: "A factory agent is working on this issue." },
   [END]: { color: "1D76DB", description: "The factory's last agent has handed its pull request to a human, who reviews and merges it." },
   "factory:needs-human": { color: "D93F0B", description: "The factory stopped with a question, a failure or an incomplete PR; see its comment." },
+  "factory:proposed": { color: "C2E0C6", description: "Proposed by a factory agent. A person adds factory:ready to queue it." },
   "factory:done": { color: "5319E7", description: "The factory's pull request merged." },
 } as const;
 

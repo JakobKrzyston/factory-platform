@@ -33,8 +33,17 @@ test("changing the model is one line", () => {
 
 test("the contract is one the run script keeps, whatever the agent is called", () => {
   assert.equal(parseAgent(VALID.replace("contract: note", "contract: pull-request")).contract, "pull-request");
-  assert.throws(() => parseAgent(VALID.replace("contract: note", "contract: implement")), /contract must be one of note, spec, pull-request, review; got implement/);
+  assert.throws(() => parseAgent(VALID.replace("contract: note", "contract: implement")), /contract must be one of note, spec, pull-request, review, issues; got implement/);
   assert.throws(() => parseAgent(VALID.replace("contract: note\n", "")), /missing setting: contract/);
+});
+
+test("an issues agent reads and runs commands but may not have Edit or Write", () => {
+  const issues = VALID.replace("contract: note", "contract: issues");
+  assert.equal(parseAgent(issues).contract, "issues");
+  assert.throws(() => parseAgent(issues.replace("tools: Bash, Read", "tools: Read, Edit")), /an issues agent may not have Edit or Write/);
+  assert.throws(() => parseAgent(issues.replace("tools: Bash, Read", "tools: Read, Write")), /an issues agent may not have Edit or Write/);
+  // Other contracts keep their tools.
+  assert.deepEqual(parseAgent(VALID.replace("tools: Bash, Read", "tools: Read, Edit, Write")).tools, ["Read", "Edit", "Write"]);
 });
 
 test("a tool the run script cannot confine is refused", () => {

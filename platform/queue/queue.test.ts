@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { END, type Factory, type LabelTrigger, readFactories, type ScheduleTrigger } from "../factory/factory";
-import { MAX_REWORK, claimRefusal, countReworks, due, labelChanges, mergedFactoryPr, moveRefusal, report } from "./queue";
+import { MAX_REWORK, STATES, claimRefusal, countReworks, due, labelChanges, mergedFactoryPr, moveRefusal, report } from "./queue";
+
+test("factory:proposed is a state the queue creates, and moving to it replaces the other factory labels", () => {
+  assert.equal(STATES["factory:proposed"].description, "Proposed by a factory agent. A person adds factory:ready to queue it.");
+  assert.deepEqual(labelChanges(["bug"], "factory:proposed"), { add: ["factory:proposed"], remove: [] });
+});
 
 test("a transition swaps the old factory label for the new one and keeps other labels", () => {
   assert.deepEqual(labelChanges(["bug", "factory:ready"], "factory:in-progress"), {
