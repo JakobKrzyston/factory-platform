@@ -243,10 +243,10 @@ if [[ -f $WORKDIR/pnpm-lock.yaml ]]; then
 fi
 # The spec's verification command (#89), for the pull-request contract. It must fail on the untouched base, or it
 # cannot tell the change from no change. VERIFICATION_JSON is what run.json records: {command, base_exit},
-# {none}, or null for no spec or no valid section (a spec written before #88).
+# {none}, {problems} for a spec with no valid section (one written before #88), or null for no spec comment.
 VERIFICATION_COMMAND=
 VERIFICATION_JSON=null
-if [[ $CONTRACT == pull-request ]]; then
+if [[ $CONTRACT == pull-request && -n $(spec_comment) ]]; then
   PARSED=$(spec_comment | (cd "$ROOT" && node_modules/.bin/tsx platform/gates/verify-base.ts parse))
   if jq -e 'has("command")' <<<"$PARSED" > /dev/null; then
     VERIFICATION_COMMAND=$(jq -r .command <<<"$PARSED")
@@ -255,16 +255,31 @@ if [[ $CONTRACT == pull-request ]]; then
       exit 1
     }
     BASE_EXIT=$(jq -r .exit_code <<<"$BASE_RESULT")
+    # Whatever the command wrote stays out of the agent's starting point and the PR; node_modules is the base install.
+    repo_git reset --quiet --hard
+    repo_git clean -fdxq -e node_modules
+    # -1 is a command that never finished (the timeout, or the sandbox failing to start): it proved nothing.
+    if [[ $BASE_EXIT -lt 0 ]]; then
+      echo "run $RUN_ID: the spec's verification command did not finish on the base (a timeout, or the sandbox failed to start)" >&2
+      exit 1
+    fi
     if [[ $BASE_EXIT -eq 0 ]]; then
       QUESTION="The spec's verification command already passes before any change, so it proves nothing: $VERIFICATION_COMMAND. Should the spec be rewritten?"
       echo "run $RUN_ID: the verification command passes on the base, so no agent starts; see $RUN_DIR" >&2
-      printf 'QUESTION: %s\n' "$QUESTION"
+      jq -n --arg run_id "$RUN_ID" --arg run_log_id "$RUN_LOG_ID" --arg role "$ROLE" --arg contract "$CONTRACT" \
+        --arg issue "$ISSUE_URL" --arg repo "$REPO" --arg question "$QUESTION" --arg command "$VERIFICATION_COMMAND" \
+        '{run_id: $run_id, run_log_id: $run_log_id, role: $role, contract: $contract, issue: $issue, repo: $repo,
+          question: $question, verification: {command: $command, base_exit: 0}}' > "$RUN_DIR/run.json"
+      # Printed without the prefix, as an agent's question is (below): the issue comment quotes it.
+      printf '%s\n' "$QUESTION"
       OUTCOME=needs_human
       exit 3
     fi
     VERIFICATION_JSON=$(jq -nc --arg command "$VERIFICATION_COMMAND" --argjson base_exit "$BASE_EXIT" '{command: $command, base_exit: $base_exit}')
   elif jq -e 'has("none")' <<<"$PARSED" > /dev/null; then
     VERIFICATION_JSON=$(jq -c '{none: .none}' <<<"$PARSED")
+  else
+    VERIFICATION_JSON=$(jq -c '{problems: .problems}' <<<"$PARSED")
   fi
 fi
 # Only after installing: the PR's head is agent-written, and pnpm runs a
@@ -296,7 +311,7 @@ jq -n --arg checkout "$WORKDIR" --arg run_dir "$RUN_DIR" --arg home "$HOME" --ar
 HOOKS='{}'
 if [[ $CONTRACT == pull-request ]]; then
   HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/gates/stop-hook.ts \"$RUN_DIR/gate.json\"" \
-    '{Stop: [{hooks: [{type: "command", command: $command, timeout: 600}]}]}')
+    '{Stop: [{hooks: [{type: "command", command: $command, timeout: 900}]}]}')
 elif [[ $CONTRACT == review ]]; then
   HOOKS=$(jq -n --arg command "cd \"$ROOT\" && node_modules/.bin/tsx platform/standards/standards.ts review-hook \"$RUN_DIR/gates.jsonl\"" \
     '{Stop: [{hooks: [{type: "command", command: $command, timeout: 60}]}]}')
@@ -517,7 +532,7 @@ PR_BODY="${SUMMARY:-The agent left no summary.}
 
 Opened unattended by \`scripts/run-issue.sh\` in [factory-platform](https://github.com/JakobKrzyston/factory-platform). A human reviews and merges.
 
-$(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tools | \(.tools | join(", ")) (file tools limited to the clone, Bash sandboxed) |\n| Checks | \(if .checks == [] then "none defined" else (.checks | map(.name) | join(", ")) + " passed" end); \(.gate_failures) of \(.gate_attempts) attempts to finish refused |\n| Time limit | \(.time_limit_seconds)s |\n| Turns | \(.num_turns) |\n| Agent time | \(.duration_ms / 1000 | floor)s |\n| Cost | $\(.cost_usd * 100 | round / 100) |\n| Verification | \(.verification | if . == null then "the spec named none" elif has("none") then "none: \(.none | gsub("[|\n]"; " "))" else "``\(.command | gsub("[|\n]"; " "))``: failed on the base (exit \(.base_exit)), passes on this change" end) |"' "$RUN_DIR/run.json")
+$(jq -r '"| Run | `\(.run_id)` |\n| --- | --- |\n| Model | \(.model_id) |\n| Tools | \(.tools | join(", ")) (file tools limited to the clone, Bash sandboxed) |\n| Checks | \(if .checks == [] then "none defined" else (.checks | map(.name) | join(", ")) + " passed" end); \(.gate_failures) of \(.gate_attempts) attempts to finish refused |\n| Time limit | \(.time_limit_seconds)s |\n| Turns | \(.num_turns) |\n| Agent time | \(.duration_ms / 1000 | floor)s |\n| Cost | $\(.cost_usd * 100 | round / 100) |\n| Verification | \(.verification | if . == null then "none: the issue has no spec comment" elif has("problems") then "none: the spec has no valid Verification section" elif has("none") then "none: \(.none | gsub("\n"; " ") | gsub("\\|"; "\\|"))" else "``\(.command | gsub("\n"; " ") | gsub("\\|"; "\\|"))``: failed on the base (exit \(.base_exit)), passes on this change" end) |"' "$RUN_DIR/run.json")
 
 Closes #$NUMBER"
 

@@ -17,9 +17,19 @@ export type GateConfig = {
   verification?: string | null; // the spec's verification command, run after the package.json checks; undefined counts as null
 };
 
-/** The checks the gate runs: those from package.json, then the spec's verification command when there is one. */
+/** The checks the gate runs: those from package.json, then the spec's verification command when there is one.
+ *  Args: packageJson: the copy of package.json taken before the agent started; verification: the spec's command, or
+ *    null or undefined when it has none.
+ *  Returns: baseChecks(packageJson), followed by verificationCheck(verification) when it is set. */
 export function gateChecks(packageJson: string, verification?: string | null): Check[] {
-  return [...baseChecks(packageJson), ...(verification ? [{ name: "verification", script: verification }] : [])];
+  return [...baseChecks(packageJson), ...(verification ? [verificationCheck(verification)] : [])];
+}
+
+/** The spec's verification command as a check, run the same way on the base (verify-base.ts) and at the gate.
+ *  Args: command: the command from the spec's `## Verification` section.
+ *  Returns: a check named verification that does not put the checkout's node_modules/.bin on PATH. */
+export function verificationCheck(command: string): Check {
+  return { name: "verification", script: command, systemPath: true };
 }
 
 // An unfixable failure would otherwise block until the run's budget or time limit. After this many blocks the

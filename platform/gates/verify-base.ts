@@ -10,6 +10,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { runChecks } from "./checks";
+import { verificationCheck } from "./stop-hook";
 import { parseVerification } from "./verification";
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
@@ -17,7 +18,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   if (mode === "parse") {
     console.log(JSON.stringify(parseVerification(readFileSync(0, "utf8"))));
   } else if (mode === "run" && checkout && command) {
-    const [result] = runChecks(checkout, [{ name: "verification", script: command }], denyRead);
+    // Only PATH and HOME, as the stop hook has: this script's environment holds the runner's secrets.
+    const [result] = runChecks(checkout, [verificationCheck(command)], denyRead, { PATH: process.env.PATH, HOME: process.env.HOME });
     process.stderr.write(result.output);
     console.log(JSON.stringify({ exit_code: result.exitCode ?? -1 }));
   } else {

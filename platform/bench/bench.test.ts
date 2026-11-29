@@ -316,6 +316,10 @@ test(
     assert.equal(noneSpec.status, 0, noneSpec.stderr);
     assert.deepEqual(lastRun("run.json").verification, { none: "nothing can tell." });
     assert.equal(lastRun("gate.json").verification, null);
+    // A spec with no valid section records why, so the footer does not read as a spec that chose none.
+    const noSection = replay("build", "");
+    assert.equal(noSection.status, 0, noSection.stderr);
+    assert.ok(lastRun("run.json").verification.problems.length > 0);
 
     // The base step: a command that exits 0 before any change proves nothing, so the run ends with the question and
     // exit 3, and claude is never started. It runs the command in the gate's sandbox, so it needs one (srt).
@@ -326,16 +330,21 @@ test(
         const claudeRuns = readdirSync(join(root, ".runlog/runs")).filter((d) => existsSync(join(root, ".runlog/runs", d, "args.txt"))).length;
         const passing = replay("build", "", {}, "", "## Verification\n```sh\ntrue\n```\n");
         assert.equal(passing.status, 3, passing.stderr);
-        assert.equal(
-          passing.stdout.trim(),
-          "QUESTION: The spec's verification command already passes before any change, so it proves nothing: true. Should the spec be rewritten?",
-        );
+        const question = "The spec's verification command already passes before any change, so it proves nothing: true. Should the spec be rewritten?";
+        assert.equal(passing.stdout.trim(), question);
         assert.equal(readdirSync(join(root, ".runlog/runs")).filter((d) => existsSync(join(root, ".runlog/runs", d, "args.txt"))).length, claudeRuns);
-        // A command that fails on the base lets the agent start, and run.json and gate.json record it.
-        const failing = replay("build", "", {}, "", "## Verification\n```sh\ntest -f replayed.txt\n```\n");
+        assert.equal(lastRun("run.json").question, question);
+        assert.deepEqual(lastRun("run.json").verification, { command: "true", base_exit: 0 });
+        // A command that fails on the base lets the agent start, and run.json and gate.json record it. It sees no
+        // secret of the script's (ANTHROPIC_API_KEY is set), and what it writes on the base stays out of the PR.
+        const command = 'touch leftover.txt; test -f replayed.txt || test -n "$ANTHROPIC_API_KEY"';
+        const failing = replay("build", "", {}, "", `## Verification\n\`\`\`sh\n${command}\n\`\`\`\n`);
         assert.equal(failing.status, 0, failing.stderr);
-        assert.deepEqual(lastRun("run.json").verification, { command: "test -f replayed.txt", base_exit: 1, head_exit: null });
-        assert.equal(lastRun("gate.json").verification, "test -f replayed.txt");
+        assert.deepEqual(lastRun("run.json").verification, { command, base_exit: 1, head_exit: null });
+        assert.equal(lastRun("gate.json").verification, command);
+        const runs = join(root, ".runlog/runs");
+        const newest = readdirSync(runs).map((d) => join(runs, d)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1) as string;
+        assert.doesNotMatch(readFileSync(join(newest, "changes.patch"), "utf8"), /leftover\.txt/);
       },
     );
 
