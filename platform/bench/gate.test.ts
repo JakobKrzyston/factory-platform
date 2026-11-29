@@ -2,7 +2,7 @@
  *  regression blocks the PR. Run: pnpm test */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -101,6 +101,14 @@ test("a PR is a meta-PR only when every file it changes is under factories/, and
   const split = metaChange(root, "main", "split");
   assert.ok(split.meta);
   assert.deepEqual([split.factories, split.unbenched], [["code"], ["factories/ops is new, so there is no before to compare it with."]]);
+
+  // A link would let run-issue.sh read any file on the runner as a definition, so it is refused, not passed.
+  sh(root, "switch", "--quiet", "-c", "link", "main");
+  rmSync(join(root, "factories/code/agents/implement/agent.md"));
+  symlinkSync("/proc/self/environ", join(root, "factories/code/agents/implement/agent.md"));
+  commit(root, "link");
+  sh(root, "switch", "--quiet", "main");
+  assert.throws(() => metaChange(root, "main", "link"), /agent\.md is a symbolic link; a meta-PR may change only regular files/);
 
   // Main moving on after the branch does not make the branch look like it changes main's new files.
   write(root, "platform/y.ts", "export {};\n");

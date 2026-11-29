@@ -82,7 +82,7 @@ const exists = (root: string, commit: string, path: string) => {
  *    base: the branch the PR merges into.
  *    head: the PR's head.
  *  Returns: not a meta-PR, with why, or the merge-base, the head commit and the factories to benchmark.
- *  Raises: if either ref is unknown or they share no history. */
+ *  Raises: if either ref is unknown or they share no history, or a meta-PR adds a symbolic link or a submodule. */
 export function metaChange(root: string, base: string, head: string): Change {
   const headSha = git(root, ["rev-parse", "--verify", `${head}^{commit}`]);
   const mergeBase = git(root, ["merge-base", base, headSha]);
@@ -90,6 +90,15 @@ export function metaChange(root: string, base: string, head: string): Change {
   if (files.length === 0) return { meta: false, reason: "it changes no files" };
   const outside = files.filter((file) => !file.startsWith("factories/"));
   if (outside.length > 0) return { meta: false, reason: `it changes files outside factories/, such as ${outside[0]}` };
+  // A definition is read by run-issue.sh, which holds the API key, so a link could hand an agent any file on the
+  // runner, such as /proc/self/environ. Each --raw line is `:<old mode> <new mode> <old> <new> <status>\t<path>`.
+  for (const line of git(root, ["diff", "--no-renames", "--raw", mergeBase, headSha]).split("\n")) {
+    const [meta, path] = line.split("\t");
+    const mode = meta.split(" ")[1];
+    if (mode === "120000" || mode === "160000") {
+      throw new Error(`${path} is a ${mode === "120000" ? "symbolic link" : "submodule"}; a meta-PR may change only regular files`);
+    }
+  }
   const changed = [...new Set(files.map((file) => file.split("/")).filter((parts) => parts.length > 2).map((parts) => parts[1]))].sort();
   const factories: string[] = [];
   const unbenched: string[] = [];
