@@ -293,7 +293,7 @@ The other 12 merged as handed off.
 
 **Where the waiting goes.** `transitions` holds 92.5 hours of `factory:in-review` over 18 stretches. One stretch, #85 from 11-26 to 11-28, is 62.6 hours, 68% of the total. Two more are overnight, #92 and #21 at about 7 hours each. The median stretch is 0.4 hours, and the small PRs a tier could ever take (52, 60, 61, 100, 101) waited 1 to 7 minutes. So an auto-merge would save time only while the owner is away. Batch approval in a digest saves none then, since it also waits for the owner.
 
-**Verdict.** None of the three mechanisms, for now. Rule 1 stays as written. The tier would merge nothing today, the veto would add no information over a line limit, and the only false approvals came from a gap a deterministic check closes (TL-27, #137, below). Revisit after #137 and #113, when 20 PRs merged after #89 can be shadowed with real Verification rows. Even then, start with the merge-ready label and batch approval: it keeps rule 1 and is a two-way door.
+**Verdict.** None of the three mechanisms, for now. Rule 1 stays as written. The tier would merge nothing today, the veto would add no information over a line limit, and the only false approvals came from a gap a deterministic check closes (TL-34, #137, below). Revisit after #137 and #113, when 20 PRs merged after #89 can be shadowed with real Verification rows. Even then, start with the merge-ready label and batch approval: it keeps rule 1 and is a two-way door.
 
 ### Candidate 10: first in, first out beats the model
 
@@ -357,9 +357,9 @@ This is the decision the factory does not make today, it feeds TL-22 (which read
 
 ## Recommendation
 
-Two requirements, neither of them candidate 9 or 10, so design rule 1 stays as written. Both are filed as issues, #136 and #137, and neither is in `docs/roadmap.ts` yet.
+Two requirements, neither of them candidate 9 or 10, so design rule 1 stays as written. Both are filed as issues, #136 and #137. They take TL-33 and TL-34 because Throughline's `factory` project already holds TL-25 to TL-32, keys it minted while reconciling earlier PRs, and a reused key would link a PR to the wrong requirement. The roadmap entries are a separate change.
 
-### Proposed TL-26: Distress lines are grouped by platform area (#136)
+### Proposed TL-33: Distress lines are grouped by platform area (#136)
 
 **Why.** 62 distress lines in two weeks, 55 of them from three platform problems with no issue open. The meta-agent (TL-22) is meant to read them beside the metrics. A raw list does not show what keeps happening.
 
@@ -374,7 +374,7 @@ Two requirements, neither of them candidate 9 or 10, so design rule 1 stays as w
 
 **Door.** Two-way. It adds a table and a dashboard section, and a revert drops both. It is not a gate, so nothing an agent hands in depends on it.
 
-### Proposed TL-27: A factory PR merges only after a review without a blocking finding (#137)
+### Proposed TL-34: A factory PR merges only after a review without a blocking finding (#137)
 
 **Why.** In the merge-tier shadow run, 2 of 20 factory PRs merged with a real `blocking` finding: #63 four minutes after its review (it led to #67 and #70), and #118 22 seconds before its review posted (it led to #124). Since #91 a blocking review sends the PR back, but a person can merge before the review or the rework runs. This needs no model: `check-review` already parses the severity.
 
@@ -387,11 +387,11 @@ Two requirements, neither of them candidate 9 or 10, so design rule 1 stays as w
 
 **Door.** Two-way: it is a ruleset entry and a workflow job, removed by a revert and `pnpm merge-gate`. Blast radius: a factory PR whose review wrongly says `blocking`, or whose review run failed (as #115's did), waits for the owner's override, which is today's behaviour plus one comment.
 
-**Why not the merge tier.** Rule 1 should change only on evidence that the tier would merge something, and merge it safely. Today it would merge nothing. When TL-27 (#137) and the cross-family review (#113) exist, and 20 or more PRs have merged with proved Verification rows, rerun this shadow. If it is still worth doing, the first step is the merge-ready label and batch approval, which keeps rule 1.
+**Why not the merge tier.** Rule 1 should change only on evidence that the tier would merge something, and merge it safely. Today it would merge nothing. When TL-34 (#137) and the cross-family review (#113) exist, and 20 or more PRs have merged with proved Verification rows, rerun this shadow. If it is still worth doing, the first step is the merge-ready label and batch approval, which keeps rule 1.
 
 ## Left open
 
 - **The two new candidates, 11 (base-run failures) and 12 (duplicate proposals),** have tests above but no data. Each is worth one replay once it has 10 real cases.
 - **Data leaves the repository.** Every call in this assessment sent public issue text, diffs and reviews to OpenRouter and TypeSafe. That is fine for this repository. A private target repository would need its owner's consent first.
-- **The alpha endpoint.** `/api/alpha/decisions` and the `noul` answer without `confidence` may change. TL-26 (#136) fails safe to `unsorted`, so a change costs grouping, not runs.
+- **The alpha endpoint.** `/api/alpha/decisions` and the `noul` answer without `confidence` may change. TL-33 (#136) fails safe to `unsorted`, so a change costs grouping, not runs.
 - **No noise floor for candidates 8 to 10 beyond three passes.** The spreads above come from three to five passes on one day.
