@@ -327,7 +327,7 @@ async function collect(args: string[]): Promise<void> {
 }
 
 // realpath: import.meta.url has symlinks resolved and argv[1] does not.
-if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [command, ...args] = process.argv.slice(2);
   const rules = () => parseRules(readFileSync(RULES_PATH, "utf8"));
   if (command === "collect") {

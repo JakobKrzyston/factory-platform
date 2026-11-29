@@ -83,7 +83,7 @@ export function verdict(results: CheckResult[], blocksSoFar: number, problems: s
 }
 
 // realpath: import.meta.url has symlinks resolved and argv[1] does not.
-if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { checkout, package_json, log, deny_read, verification }: GateConfig = JSON.parse(readFileSync(process.argv[2], "utf8"));
   // Claude Code passes the hook its input on stdin. A run that stops to ask a question opens no pull request
   // (run-issue.sh exits 3), so the checks have nothing to protect and would only keep the agent from asking.
