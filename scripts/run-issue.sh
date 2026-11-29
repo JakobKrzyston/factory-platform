@@ -279,6 +279,7 @@ if [[ $CONTRACT == pull-request && -n $(spec_comment) ]]; then
       exit 1
     }
     BASE_EXIT=$(jq -r .exit_code <<<"$BASE_RESULT")
+    BASE_OUTPUT=$(jq -r '.output_tail // ""' <<<"$BASE_RESULT")
     # Whatever the command wrote stays out of the agent's starting point and the PR; node_modules is the base install.
     repo_git reset --quiet --hard
     repo_git clean -fdxq -e node_modules
@@ -299,7 +300,9 @@ if [[ $CONTRACT == pull-request && -n $(spec_comment) ]]; then
       OUTCOME=needs_human
       exit 3
     fi
-    VERIFICATION_JSON=$(jq -nc --arg command "$VERIFICATION_COMMAND" --argjson base_exit "$BASE_EXIT" '{command: $command, base_exit: $base_exit}')
+    # base_output goes to the implement agent's prompt and run.json, never to the PR.
+    VERIFICATION_JSON=$(jq -nc --arg command "$VERIFICATION_COMMAND" --argjson base_exit "$BASE_EXIT" --arg base_output "$BASE_OUTPUT" \
+      '{command: $command, base_exit: $base_exit, base_output: $base_output}')
   elif jq -e 'has("none")' <<<"$PARSED" > /dev/null; then
     VERIFICATION_JSON=$(jq -c '{none: .none}' <<<"$PARSED")
   else
@@ -375,6 +378,24 @@ $BODY"
 Comments from the maintainers and the factory:
 
 $COMMENTS"
+  fi
+  if [[ -n $VERIFICATION_COMMAND ]]; then
+    # The output is data from a run of the spec's command: backticks become quotes so it cannot close the fence.
+    SHOWN_OUTPUT=$(jq -r '.base_output // ""' <<<"$VERIFICATION_JSON")
+    SHOWN_OUTPUT=${SHOWN_OUTPUT//\`/\'}
+    PROMPT+="
+
+The spec's verification command failed on the untouched base, with exit code $(jq -r .base_exit <<<"$VERIFICATION_JSON"):
+
+$VERIFICATION_COMMAND
+
+The end of its output, which is what the failure looked like:
+
+\`\`\`text
+$SHOWN_OUTPUT
+\`\`\`
+
+If this output shows a crash (an uncaught exception or stack trace, a TypeError, a failed import) and not a report that the behaviour is missing, the command may be broken: it could never pass for a correct change."
   fi
   if [[ $CONTINUING == true ]]; then
     PR_NUMBER=${PR_URL##*/}
