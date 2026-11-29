@@ -24,6 +24,15 @@ export type Status = { state: "pending" | "success" | "failure"; description: st
 
 const REVIEWED_AT = /Reviewed unattended at `([0-9a-f]{40})`/g;
 
+/** True for a pull request a Bot opened from a `factory/` branch of this repository, as run-issue.sh does.
+ *
+ *  Args:
+ *    pr: the pull request, as the REST API returns it.
+ *  Returns: whether it is the factory's. */
+export function isFactoryPr(pr: Pr): boolean {
+  return pr.user?.type === "Bot" && pr.head.repo?.full_name === pr.base.repo.full_name && pr.head.ref.startsWith("factory/");
+}
+
 /** Decides the `review` status of a pull request's head.
  *
  *  A factory PR is one a Bot opened from a `factory/` branch of this repository, as run-issue.sh does. Its
@@ -39,10 +48,8 @@ const REVIEWED_AT = /Reviewed unattended at `([0-9a-f]{40})`/g;
  *    rules: the standing rules, which checkReview needs to read the findings.
  *  Returns: the state and a description of at most 140 characters, GitHub's limit. */
 export function reviewStatus(pr: Pr, commits: Commit[], comments: Comment[], rules: Rule[]): Status {
-  const bot = pr.user?.type === "Bot" ? pr.user.login : "";
-  if (!bot || pr.head.repo?.full_name !== pr.base.repo.full_name || !pr.head.ref.startsWith("factory/")) {
-    return { state: "success", description: "Not a factory PR" };
-  }
+  if (!isFactoryPr(pr)) return { state: "success", description: "Not a factory PR" };
+  const bot = pr.user?.login ?? "";
 
   const byFactory = (c: Commit) => c.author?.login === bot || c.committer?.login === bot;
   const sha = [...commits].reverse().find(byFactory)?.sha ?? pr.head.sha;

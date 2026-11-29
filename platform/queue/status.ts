@@ -1,10 +1,11 @@
-/** What is waiting on a person: open issues in `factory:needs-human`, open issues in `factory:in-review`, and
- *  runs that died and left `factory:in-progress`. Read-only: it writes nothing to GitHub or the run log.
+/** What is waiting on a person: open issues in `factory:needs-human`, open issues in `factory:in-review` (those
+ *  whose PR is `merge-ready` first), and runs that died and left `factory:in-progress`. Read-only: it writes nothing to GitHub or the run log.
  *
  *  pnpm queue status <owner/repo> [--markdown]
  *
  *  `status` and `render` are pure; only `gather` calls `gh`, and only with GET requests. */
 import { END } from "../factory/factory";
+import { LABEL as MERGE_READY } from "../gates/merge-ready";
 import { gh } from "./queue";
 
 const NEEDS_HUMAN = "factory:needs-human";
@@ -27,28 +28,33 @@ export interface StatusIssue {
   lastAppComment: string | null;
   /** The newest open factory pull request's URL, or null. */
   pr: string | null;
+  /** Whether that pull request carries the `merge-ready` label. */
+  mergeReady: boolean;
 }
 
-/** The three lists the digest prints, each oldest label first. */
+/** The four lists the digest prints, each oldest label first. */
 export interface StatusResult {
   needsYou: StatusIssue[];
+  /** In review with a `merge-ready` PR, which `pnpm queue approve` lists. */
+  mergeReady: StatusIssue[];
   waitingForMerge: StatusIssue[];
   stuck: StatusIssue[];
 }
 
-/** Sorts the issues into the three lists, each oldest label first.
+/** Sorts the issues into the four lists, each oldest label first.
  *
  *  Args:
  *    issues: open issues, each with its one factory label.
  *    now: the time to measure from.
- *  Returns: the three lists. An `in-progress` issue is stuck only after strictly more than 60 minutes;
+ *  Returns: the four lists. An `in-progress` issue is stuck only after strictly more than 60 minutes;
  *    issues with other labels are ignored. */
 export function status(issues: StatusIssue[], now: Date): StatusResult {
   const oldestFirst = (a: StatusIssue, b: StatusIssue) => a.labelledAt.getTime() - b.labelledAt.getTime();
   const pick = (keep: (issue: StatusIssue) => boolean) => issues.filter(keep).sort(oldestFirst);
   return {
     needsYou: pick((i) => i.label === NEEDS_HUMAN),
-    waitingForMerge: pick((i) => i.label === IN_REVIEW),
+    mergeReady: pick((i) => i.label === IN_REVIEW && i.mergeReady),
+    waitingForMerge: pick((i) => i.label === IN_REVIEW && !i.mergeReady),
     stuck: pick(
       (i) => i.label === IN_PROGRESS && now.getTime() - i.labelledAt.getTime() > STUCK_AFTER_MINUTES * 60_000,
     ),
@@ -82,17 +88,15 @@ function escapeLinkText(text: string): string {
  *    now: the time ages are measured from (defaults to the current time).
  *  Returns: the text, with empty sections omitted, or `Nothing is waiting on you.` if all are empty. */
 export function render(result: StatusResult, markdown: boolean, now: Date = new Date()): string {
+  const inReview = (i: StatusIssue) => [i.pr ? (markdown ? `[pull request](${i.pr})` : i.pr) : "no open pull request", `for ${age(i.labelledAt, now)}`];
   const sections: { title: string; issues: StatusIssue[]; detail: (i: StatusIssue) => string[] }[] = [
     {
       title: "Needs you",
       issues: result.needsYou,
       detail: (i) => [`for ${age(i.labelledAt, now)}`, ...(summary(i.lastAppComment) ? [summary(i.lastAppComment)] : [])],
     },
-    {
-      title: "Waiting for merge",
-      issues: result.waitingForMerge,
-      detail: (i) => [i.pr ? (markdown ? `[pull request](${i.pr})` : i.pr) : "no open pull request", `for ${age(i.labelledAt, now)}`],
-    },
+    { title: "Merge-ready (pnpm queue approve)", issues: result.mergeReady, detail: inReview },
+    { title: "Waiting for merge", issues: result.waitingForMerge, detail: inReview },
     { title: "Stuck", issues: result.stuck, detail: (i) => [`in progress for ${age(i.labelledAt, now)}`] },
   ];
   const shown = sections.filter((s) => s.issues.length > 0);
@@ -175,6 +179,7 @@ export function gather(repo: string): StatusIssue[] {
         labelledAt,
         lastAppComment,
         pr: label === IN_REVIEW && pr ? pr.html_url : null,
+        mergeReady: label === IN_REVIEW && pr ? pr.labels.some((l: Json) => l.name === MERGE_READY) : false,
       });
     }
   }
