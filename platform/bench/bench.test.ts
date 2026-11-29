@@ -131,6 +131,9 @@ run_dir=$(dirname "$settings")
 printf '%s\\n' "\${args[@]}" > "$run_dir/args.txt"
 cat > /dev/null
 git log --all --format=%H > "$run_dir/history.txt"
+printf '%s' "\${GIT_CONFIG_GLOBAL-unset}" > "$run_dir/gitconfig_global.txt"
+git status >/dev/null 2>&1; echo $? > "$run_dir/git_status_exit.txt"
+git log -1 >/dev/null 2>&1; echo $? > "$run_dir/git_log_exit.txt"
 if [[ $(jq -r .contract "$run_dir/run.json") == review ]]; then
   result=$'## Findings\\n\\nNone.'
 elif [[ $(jq -r .contract "$run_dir/run.json") == spec ]]; then
@@ -227,6 +230,12 @@ test(
     const patch = build.stdout.trim();
     assert.match(readFileSync(patch, "utf8"), /\+\+\+ b\/replayed.txt/);
     assert.equal(readFileSync(join(dirname(patch), "history.txt"), "utf8").trim(), baseSha);
+    // Git works in the agent's Bash although HOME holds a ~/.gitconfig git rejects, because the agent's environment
+    // points git's global config at /dev/null (#101).
+    const runFile = (name: string) => readFileSync(join(dirname(patch), name), "utf8").trim();
+    assert.equal(runFile("gitconfig_global.txt"), "/dev/null");
+    assert.equal(runFile("git_status_exit.txt"), "0");
+    assert.equal(runFile("git_log_exit.txt"), "0");
     // The branch carries the run directory's unique suffix, so a second run in the same second gets its own (#110).
     const suffix = basename(dirname(patch)).split("-").at(-1);
     assert.equal(JSON.parse(readFileSync(join(dirname(patch), "run.json"), "utf8")).branch, `factory/issue-7-20261128T000000Z-${suffix}`);
