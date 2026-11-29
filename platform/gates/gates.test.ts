@@ -295,6 +295,22 @@ test("checks run in the sandbox: the checkout is writable; home, denied paths, n
   assert.match(network.output, /CONNECT tunnel failed, response 403/);
 });
 
+test("the repository's own scripts run in the sandbox: validate-factory, queue route and lint exit 0 (#140)", { skip: NO_SANDBOX }, () => {
+  // The scripts' commands from package.json, run as `pnpm <script>` would, since pnpm may live under the denied home
+  // directory. `queue route` reads only the factories' files, so it needs no network or token; the label is any.
+  const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
+  const results = runChecks(
+    ROOT,
+    [
+      { name: "validate-factory", script: `${scripts["validate-factory"]} factories/*/` },
+      { name: "queue", script: `${scripts.queue} route JakobKrzyston/factory-platform factory:ready` },
+      { name: "lint", script: scripts.lint },
+    ],
+    [homedir()],
+  );
+  for (const result of results) assert.equal(result.ok, true, `${result.name}: ${result.output}`);
+});
+
 test("a check can serve and connect on loopback, but cannot connect off the machine without the proxy", { skip: NO_SANDBOX }, () => {
   // Like platform/mcp-gateway's tests, which start a fake Throughline on 127.0.0.1 (#64).
   const loopback = `node -e "const net = require('node:net'); const server = net.createServer((c) => c.end('served')).listen(0, '127.0.0.1', () => net.connect(server.address().port, '127.0.0.1').on('data', (d) => { console.log(String(d)); process.exit(0); }))"`;

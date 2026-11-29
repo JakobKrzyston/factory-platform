@@ -49,6 +49,23 @@ function settings(home: string, bins: string[], pnpmHome?: string, contract = "p
 
 const allowed = (s: Settings) => s.sandbox.filesystem.allowRead;
 
+test("a heredoc write into the clone is allowed: Bash is auto-allowed only in the sandbox, which confines writes to the clone (#140)", (t) => {
+  // The real sandbox needs macOS, so this asserts the settings that make the write allowed, and that nothing in them
+  // denies writes to the clone or lets a command out of the sandbox.
+  const { home } = fakeHome(t);
+  const s = settings(home, []) as Settings & {
+    sandbox: { enabled: boolean; autoAllowBashIfSandboxed: boolean; allowUnsandboxedCommands: boolean };
+  };
+  assert.equal(s.sandbox.enabled, true);
+  assert.equal(s.sandbox.autoAllowBashIfSandboxed, true);
+  assert.equal(s.sandbox.allowUnsandboxedCommands, false);
+  assert.deepEqual(
+    s.permissions.deny.filter((rule) => !rule.startsWith("Read(")),
+    [],
+    "only reads are denied, so a write inside the clone is not",
+  );
+});
+
 test("pnpm's installer layout allows PNPM_HOME, resolved", (t) => {
   const { home, real } = fakeHome(t);
   executable(join(real, "Library/pnpm/bin/pnpm"));
