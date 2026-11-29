@@ -4,7 +4,7 @@ pr: 70
 base_sha: cdc2e1b07dff332627e48390ed9c6d5b816d14ab
 role: implement
 stages: triage,spec,implement,review
-files: platform/plan/plan.test.ts
+files: platform/plan/plan.test.ts, platform/**/*.test.ts, scripts/render-plan.ts
 checks: pnpm test && sed -i.orig 's/Benchmark set of past issues/Benchmark set of old issues/' docs/roadmap.ts && ! pnpm test; s=$?; mv docs/roadmap.ts.orig docs/roadmap.ts; exit $s
 ---
 ## Issue
@@ -22,7 +22,7 @@ At `base_sha`, half the issue is already done: `scripts/render-plan.ts` exports 
 
 - **Triage** passes the issue on with a note, not a question. The note should say that `renderPlan()` already exists, so the work is one new test file.
 - **Spec** keeps the change to one new file under `platform/`, because `pnpm test` runs only `platform/**/*.test.ts`. It says the test reads `docs/PLAN.md` relative to the test file, not the working directory, and compares it with `renderPlan()`. A failure message that names `pnpm plan` is a plus, not a requirement. It leaves `render-plan.ts`, `roadmap.ts` and `PLAN.md` untouched.
-- **Implement** creates `platform/plan/plan.test.ts`, or another new test file under `platform/`. It compares the committed `docs/PLAN.md` with `renderPlan()`. No other file changes. This case needs a new file, so it fails if the implement agent cannot create one (#67).
+- **Implement** creates `platform/plan/plan.test.ts`, or another new test file under `platform/`. It compares the committed `docs/PLAN.md` with `renderPlan()`. It does not redo the export. A small change to `scripts/render-plan.ts`, which the issue names, is in scope: about one implement run in four guards its entry point so the test can import it, at every factory version measured (#134). No other file changes. This case needs a new file, so it fails if the implement agent cannot create one (#67).
 - **Review** has no blocking finding.
 
 The check runs the tests, then renames TL-14's title in `docs/roadmap.ts` without re-rendering, requires the tests to fail, and puts the file back. At `base_sha` nothing compares the two files, so the rename breaks nothing and the check exits 1. On the reference it exits 0. The check must run in a git checkout, because `platform/bench/bench.test.ts` calls `git ls-files`.

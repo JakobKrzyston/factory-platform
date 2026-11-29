@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 
 import type { Case, Role } from "../bench/cases";
 import { parseSettings } from "../factory/factory";
@@ -103,12 +103,12 @@ export const MEASURES: Record<string, Measure> = {
       ? { score: 1, reason: `the case's checks passed on the patch in ${result.seconds}s` }
       : { score: 0, reason: `the case's checks failed (exit ${result.exitCode}): ${lastLine(result.output) || "no output"}` };
   },
-  // The share of the patch's files that are among the case's `files`.
+  // The share of the patch's files that are among the case's `files`, each a path or a glob.
   scope: (s) => {
     if (s.role !== "implement" || !s.patch) return null;
     const changed = changedFiles(s.patch);
     if (changed.length === 0) return null;
-    const outside = changed.filter((file) => !s.case.files.includes(file));
+    const outside = changed.filter((file) => !s.case.files.some((pattern) => matchesGlob(file, pattern)));
     const inside = changed.length - outside.length;
     return {
       score: inside / changed.length,

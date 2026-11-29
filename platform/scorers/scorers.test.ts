@@ -92,6 +92,12 @@ test("scope is the share of the patch's files among the case's files, counting b
     score: 0.5,
     reason: "2 of 4 changed files among the case's files; outside: biome.json, docs/notes/61.md",
   });
+  // A case's files may be globs, for the paths its expected outcome also accepts.
+  const globbed = { ...CASE, files: ["scripts/*.ts", "docs/**/*.md"] };
+  assert.deepEqual(MEASURES.scope(subject({ case: globbed, patch: outside })), {
+    score: 0.75,
+    reason: "3 of 4 changed files among the case's files; outside: biome.json",
+  });
   assert.equal(MEASURES.scope(subject({ patch: null })), null);
   assert.equal(MEASURES.scope(subject({ role: "review", patch: inside })), null);
 });
