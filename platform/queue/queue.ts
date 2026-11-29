@@ -12,9 +12,10 @@
  *  pnpm queue dwell <owner/repo> <issue|--all>           records how long the issue waited in each state (dwell.ts)
  *  pnpm queue status <owner/repo> [--markdown]           lists the open work waiting on a person (read-only)
  *  pnpm queue digest <owner/repo> [--dry-run]            posts that list to the "Waiting on you" issue (digest.ts)
+ *  pnpm queue approve <owner/repo>                       the owner's batch pass: approves and merges the merge-ready PRs they confirm (approve.ts)
  *  pnpm queue tick <owner/repo> [--date YYYY-MM-DD]      opens an issue for each schedule trigger due that day (UTC, today by default) and labels it
  *
- *  Needs `gh` signed in: as a repo admin for setup, as the factory App otherwise. For `tick` the workflow must put
+ *  Needs `gh` signed in: as a repo admin for setup, as the owner for approve, as the factory App otherwise. For `tick` the workflow must put
  *  the factory App's token in GH_TOKEN, not GITHUB_TOKEN: events caused by GITHUB_TOKEN start no workflow, so the
  *  label it added would start no agent. */
 import { execFileSync } from "node:child_process";
@@ -33,7 +34,9 @@ import {
   route,
   type ScheduleTrigger,
 } from "../factory/factory";
+import { LABEL as MERGE_READY } from "../gates/merge-ready";
 import { digestCommand } from "./digest";
+import { approveCommand } from "./approve";
 import { dwell } from "./dwell";
 import { statusCommand } from "./status";
 
@@ -291,9 +294,9 @@ function tick(repo: string, date: string): void {
   }
 }
 
-/** Creates or updates the state labels, the trigger labels of every factory serving the repository, and the
- *  `factory` environment that holds the workflow's secrets. The environment deploys from `main` only, so a
- *  workflow running a factory branch's code cannot read them (#33). */
+/** Creates or updates the state labels, the trigger labels of every factory serving the repository, the
+ *  `merge-ready` PR label and the `factory` environment that holds the workflow's secrets. The environment
+ *  deploys from `main` only, so a workflow running a factory branch's code cannot read them (#33). */
 function setup(repo: string): void {
   const triggers = readFactories()
     .filter((factory) => factory.repositories.includes(repo))
@@ -301,6 +304,7 @@ function setup(repo: string): void {
   const labels = [
     ...triggers.map(({ label, color, description }) => ({ label, color, description })),
     ...Object.entries(STATES).map(([label, { color, description }]) => ({ label, color, description })),
+    { label: MERGE_READY, color: "0E8A16", description: "A factory PR whose head passed review and checks; pnpm queue approve lists it." },
   ];
   for (const { label, color, description } of labels) {
     gh(["label", "create", label, "--repo", repo, "--color", color, "--description", description, "--force"]);
@@ -343,6 +347,15 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === "digest" && repo) {
     digestCommand(repo, dryRun);
+    return;
+  }
+  if (command === "approve" && repo) {
+    try {
+      await approveCommand(repo);
+    } catch (error) {
+      console.error(`approve: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(2);
+    }
     return;
   }
   if (command === "setup" && repo) {
@@ -401,7 +414,7 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   console.error(
-    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown] | digest <owner/repo> [--dry-run] | tick <owner/repo> [--date YYYY-MM-DD]",
+    "usage: queue setup <owner/repo> | route <owner/repo> <label> | claim <owner/repo> <issue> <label> | report <owner/repo> <issue> <factory> <trigger> <exit-code> <output-file> <run-url> | set <owner/repo> <issue> <label> [comment.md] | done <owner/repo> <issue> | dwell <owner/repo> <issue|--all> | status <owner/repo> [--markdown] | digest <owner/repo> [--dry-run] | approve <owner/repo> | tick <owner/repo> [--date YYYY-MM-DD]",
   );
   process.exit(2);
 }

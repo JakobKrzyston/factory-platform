@@ -1,0 +1,50 @@
+# The `merge-ready` label on factory pull requests (#143, platform/gates/merge-ready.ts). A PR carries it while its
+# current head has a passing `review` status (TL-34), green required checks, a complete description and no unresolved
+# review thread. A rule decides it, never a model, and the owner's batch pass (`pnpm queue approve`) judges each PR
+# again at its head before merging it.
+#
+# Every run judges every open PR afresh, so a newer run makes a running one moot and nothing depends on which event
+# came first. A push to a PR starts one, and so does the end of every run of the workflows that set the head's
+# checks: CI's `checks`, the benchmark gate's and the review gate's statuses. Those statuses are set with
+# GITHUB_TOKEN, whose events start no workflow, so `status` would never fire; workflow_run does. Both events run
+# main's workflow on main's checkout, and no PR code runs: the script reads PRs through the API.
+#
+# Not pull_request_review or pull_request_review_comment: those run the PR's own copy of this workflow, so an
+# agent-written branch could run its code with this token. A review thread opened or resolved changes the label at
+# the next push or check run instead, and the batch pass reads the threads itself.
+name: Merge-ready label
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  workflow_run:
+    workflows: [CI, Benchmark gate, Review gate]
+    types: [completed]
+permissions:
+  contents: read
+  # Labels on a PR. GITHUB_TOKEN cannot approve one: the repository does not let Actions approve PRs.
+  pull-requests: write
+  statuses: read
+  checks: read
+concurrency:
+  group: merge-ready
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Set the label on every open PR
+        run: pnpm exec tsx platform/gates/merge-ready.ts "$REPO" --all

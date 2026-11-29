@@ -9,7 +9,7 @@ import { render, status, type StatusIssue } from "./status";
 const now = new Date("2026-01-10T12:00:00Z");
 const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
 function issue(number: number, label: string, minutes: number, extra: Partial<StatusIssue> = {}): StatusIssue {
-  return { number, title: `Title ${number}`, url: `https://github.com/o/r/issues/${number}`, label, labelledAt: ago(minutes), lastAppComment: null, pr: null, ...extra };
+  return { number, title: `Title ${number}`, url: `https://github.com/o/r/issues/${number}`, label, labelledAt: ago(minutes), lastAppComment: null, pr: null, mergeReady: false, ...extra };
 }
 
 test("each section is populated and sorted oldest first", () => {
@@ -82,4 +82,30 @@ test("a question comment from report() shows the question, not its opening sente
 test("markdown escapes brackets in a title", () => {
   const text = render(status([issue(1, END, 5, { title: "Fix [queue] parsing" })], now), true, now);
   assert.match(text, /- \[#1 Fix \\\[queue\\\] parsing\]\(/);
+});
+
+test("in-review issues whose PR is merge-ready get their own section, above the rest waiting for merge", () => {
+  const result = status(
+    [
+      issue(1, END, 30, { pr: "https://github.com/o/r/pull/8" }),
+      issue(2, END, 20, { pr: "https://github.com/o/r/pull/9", mergeReady: true }),
+      issue(3, "factory:needs-human", 10, { mergeReady: true }),
+    ],
+    now,
+  );
+  assert.deepEqual(result.mergeReady.map((i) => i.number), [2]);
+  assert.deepEqual(result.waitingForMerge.map((i) => i.number), [1]);
+  assert.equal(
+    render(result, false, now),
+    [
+      "Needs you",
+      "  #3 Title 3: for 10m",
+      "",
+      "Merge-ready (pnpm queue approve)",
+      "  #2 Title 2: https://github.com/o/r/pull/9; for 20m",
+      "",
+      "Waiting for merge",
+      "  #1 Title 1: https://github.com/o/r/pull/8; for 30m",
+    ].join("\n"),
+  );
 });

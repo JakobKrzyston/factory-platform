@@ -10,7 +10,7 @@ const now = new Date("2026-01-10T12:00:00Z");
 const later = new Date("2026-01-10T13:00:00Z");
 const at = (minutesBeforeNow: number) => new Date(now.getTime() - minutesBeforeNow * 60_000);
 function issue(number: number, label: string, minutes: number): StatusIssue {
-  return { number, title: `Title ${number}`, url: `https://github.com/o/r/issues/${number}`, label, labelledAt: at(minutes), lastAppComment: null, pr: null };
+  return { number, title: `Title ${number}`, url: `https://github.com/o/r/issues/${number}`, label, labelledAt: at(minutes), lastAppComment: null, pr: null, mergeReady: false };
 }
 const bodyFor = (issues: StatusIssue[], when = now) => digestPlan(null, status(issues, when), when).body ?? "";
 
@@ -66,4 +66,10 @@ test("a body GitHub rewrote with CRLF line endings still counts as the same issu
 test("a body with no key block, such as one a person rewrote, treats every issue as new", () => {
   const plan = digestPlan("edited by hand", status([issue(1, "factory:needs-human", 5)], now), now);
   assert.match(plan.comment ?? "", /^New since the last digest: #1/);
+});
+
+test("an in-review PR that becomes merge-ready is new, so the owner hears there is something to approve", () => {
+  const waiting = issue(2, END, 5);
+  const plan = digestPlan(bodyFor([waiting]), status([{ ...waiting, mergeReady: true }], now), now);
+  assert.match(plan.comment ?? "", /^New since the last digest: #2\n\n## Merge-ready/);
 });

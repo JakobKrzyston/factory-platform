@@ -28,6 +28,7 @@ function keys(result: StatusResult): string[] {
   const line = (section: string) => (i: StatusIssue) => `${section} #${i.number} ${i.labelledAt.toISOString()}`;
   return [
     ...result.needsYou.map(line("needs-you")),
+    ...result.mergeReady.map(line("merge-ready")),
     ...result.waitingForMerge.map(line("waiting-for-merge")),
     ...result.stuck.map(line("stuck")),
   ];
