@@ -10,20 +10,24 @@ Add `factory:ready` to an issue. Four agents run in turn, each a separate, confi
 
 ```mermaid
 flowchart LR
-    I([Issue]) -->|factory:ready| T[Triage<br/>Haiku]
-    T -->|factory:spec| S[Spec<br/>Sonnet]
-    S -->|factory:implement| M[Implement<br/>Sonnet]
-    M -->|factory:review| R[Review<br/>Sonnet]
-    R -->|factory:in-review| H{{Human merges}}
-    R -.->|blocking finding,<br/>at most twice| M
-
-    G1[/"Gate: typecheck, lint, tests,<br/>PR states risk and evidence"/] -.-> M
-    G2[/"Gate: every finding<br/>cites a rule"/] -.-> R
-    G3[/"Gate: review of this head<br/>has no blocking finding"/] -.-> H
-    T & S & M & R -.->|question or failure| N([factory:needs-human])
+    I([Issue]) -->|ready| T[Triage]
+    T -->|spec| S[Spec]
+    S -->|implement| M[Implement]
+    M -->|review| R[Review]
+    R -->|in-review| H{{Human merges}}
+    R -.->|blocking finding| M
 ```
 
-- **Triage** sizes the work, **spec** plans it, **implement** opens a draft PR, **review** comments on it having seen only the spec and the diff.
+Each arrow is a label, all prefixed `factory:`. Each role runs under a gate it cannot skip: a Stop hook outside the model refuses an answer that fails it.
+
+| Role | Model | Does | Gate |
+| --- | --- | --- | --- |
+| Triage | Haiku | sizes the work, or asks | none |
+| Spec | Sonnet | plans the change | the spec names one command that fails before the change and passes after |
+| Implement | Sonnet | opens a draft PR | typecheck, lint, tests and the spec's command pass; the PR states risk and evidence |
+| Review | Sonnet | comments, having seen only the spec and the diff | every finding cites a standing rule |
+| Merge | a person | approves and merges | the review of this head has no `blocking` finding |
+
 - A role that hits a question stops at `factory:needs-human` with a comment. Answer it and re-add the label.
 - A review with a `blocking` finding sends the PR back to implement, at most twice; a third goes to `factory:needs-human` (#91). A second reviewer from another model family adds an advisory comment (#113).
 - The factory can open a PR but can never approve or merge one. A PR whose reviewed head has no `blocking` finding, green checks and no open review thread carries `merge-ready`, and `pnpm queue approve` merges those you confirm, as yourself (TL-34, #143).
@@ -43,20 +47,25 @@ The code factory above is one of five. Each is a directory under `factories/`, a
 ## The layers
 
 ```mermaid
-flowchart TB
-    subgraph F["factories/ — definitions only (Markdown and YAML)"]
+flowchart LR
+    subgraph F["factories/ (definitions)"]
+        direction TB
         C[code] ~~~ DO[docs] ~~~ MA[maintenance] ~~~ ME[meta] ~~~ PE[personal]
     end
-    subgraph P["platform/ — code shared by every factory"]
-        Q[queue] ~~~ GA[gates] ~~~ RL[run log] ~~~ D[dashboard] ~~~ B[bench]
+    subgraph P["platform/ (shared code)"]
+        direction TB
+        Q[queue] ~~~ GA[gates] ~~~ RL[run log] ~~~ B[bench] ~~~ D[dashboard]
     end
     subgraph E["evidence"]
+        direction TB
         BM[benchmark/] ~~~ ST[standards/] ~~~ NT[docs/notes/]
     end
     F -->|run by| P
     P -->|a row per run| E
-    E -.->|meta-factory proposes changes,<br/>the benchmark must agree| F
+    E -.->|meta proposes a change| F
 ```
+
+Factories are definitions only, in Markdown and YAML; the platform is the code every factory shares; the evidence is what the meta factory reads before it proposes a change, and what the benchmark judges that change by.
 
 Creating a factory is copying a directory under `factories/`, and `pnpm split-factory` divides one by moving agent and trigger folders (TL-21). The docs factory is a copy of the code factory with its agents and triggers edited, and no file outside `factories/` had to change for it to run ([note](docs/notes/19-second-factory.md)). Nothing in `platform/` names a factory. The replay harness and the `tests` and `scope` scorers still name the code factory's roles, so a copy keeps those names.
 
