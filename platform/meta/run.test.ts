@@ -20,6 +20,7 @@ const FAKE_CLAUDE = `#!/usr/bin/env bash
 if [[ \${1:-} == --version ]]; then echo "0.0.0 (fake)"; exit 0; fi
 while [[ $# -gt 0 ]]; do [[ $1 == --settings ]] && settings=$2; shift; done
 echo called >> "$(dirname "$0")/claude-calls.log"
+pwd -P > "$(dirname "$settings")/cwd.txt"
 cat > /dev/null
 bash "$(dirname "$0")/edit.sh"
 result=$(cat "$(dirname "$0")/answer.md")
@@ -161,11 +162,13 @@ test(
     assert.match(readFileSync(join(lastRunDir(), "hook-stderr.txt"), "utf8"), /^Scope: you changed files you may not change.* platform\/x\.ts is outside factories\/code\/agents\/, /);
     const outsideRun = JSON.parse(readFileSync(join(lastRunDir(), "run.json"), "utf8"));
     assert.deepEqual(outsideRun.meta, { factory: "code", metric: "review", direction: "up", value: 0.2, bad: 8, sample: 10, since: outsideRun.meta.since, until: outsideRun.meta.until });
-    // The agent was told the metric, and its file tools reach only the target factory.
+    // The agent was told the metric, and its file tools reach only the target factory. The rules are absolute and
+    // resolved, so a cd in Bash does not move them (#168).
     assert.match(readFileSync(join(lastRunDir(), "prompt.md"), "utf8"), /## The metric to move\n\nThe platform read the run log and picked the worst metric: the `code` factory's review pass rate, 20% over 10 reviews/);
+    const clone = readFileSync(join(lastRunDir(), "cwd.txt"), "utf8").trim();
     assert.deepEqual(outsideRun.allowed_tools, [
-      "Read(./**)",
-      ...["Edit", "Write"].flatMap((tool) => ["factories/code/agents/**", "factories/code/skills/**", "factories/code/README.md"].map((p) => `${tool}(./${p})`)),
+      `Read(/${clone}/**)`,
+      ...["Edit", "Write"].flatMap((tool) => ["factories/code/agents/**", "factories/code/skills/**", "factories/code/README.md"].map((p) => `${tool}(/${clone}/${p})`)),
     ]);
     const gateConfig = JSON.parse(readFileSync(join(lastRunDir(), "gate.json"), "utf8"));
     assert.deepEqual(gateConfig.meta.scope.allowed, ["factories/code/agents/", "factories/code/skills/", "factories/code/README.md"]);

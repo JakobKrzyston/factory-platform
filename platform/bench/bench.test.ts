@@ -123,7 +123,10 @@ function allowedTools(runDir: string): string[] {
   return args.slice(start, end);
 }
 
-/** A stand-in for claude: records its arguments, then finishes at once, as the run's gate would record a pass,
+/** The clone the fake claude ran in, with symlinks resolved. */
+const clone = (runDir: string): string => readFileSync(join(runDir, "cwd.txt"), "utf8").trim();
+
+/** A stand-in for claude: records its arguments and directory, then finishes at once, as the run's gate would record a pass,
  *  with a change in the clone. A spec agent answers with spec.md beside it: run-issue.sh starts claude under env -i. */
 const FAKE_CLAUDE = `#!/usr/bin/env bash
 if [[ \${1:-} == --version ]]; then echo "0.0.0 (fake)"; exit 0; fi
@@ -131,6 +134,7 @@ args=("$@")
 while [[ $# -gt 0 ]]; do [[ $1 == --settings ]] && settings=$2; shift; done
 run_dir=$(dirname "$settings")
 printf '%s\\n' "\${args[@]}" > "$run_dir/args.txt"
+pwd -P > "$run_dir/cwd.txt"
 cat > /dev/null
 git log --all --format=%H > "$run_dir/history.txt"
 printf '%s' "\${GIT_CONFIG_GLOBAL-unset}" > "$run_dir/gitconfig_global.txt"
@@ -242,8 +246,8 @@ test(
     const suffix = basename(dirname(patch)).split("-").at(-1);
     assert.equal(JSON.parse(readFileSync(join(dirname(patch), "run.json"), "utf8")).branch, `factory/issue-7-20261128T000000Z-${suffix}`);
     // Each agent gets the file tools its agent.md lists, confined to the clone; a pull-request agent creates files
-    // with Write (#67).
-    assert.deepEqual(allowedTools(dirname(patch)), ["Read(./**)", "Edit(./**)", "Write(./**)"]);
+    // with Write (#67). The rules are absolute and resolved, so a cd in Bash does not move them (#168).
+    assert.deepEqual(allowedTools(dirname(patch)), ["Read", "Edit", "Write"].map((tool) => `${tool}(/${clone(dirname(patch))}/**)`));
     // The pull-request contract hands the agent the factory's pr-description skill, whose gate it runs under.
     const buildArgs = readFileSync(join(dirname(patch), "args.txt"), "utf8");
     assert.match(buildArgs, /Do the pull-request\.\n\nWrite the pull request description as this skill says:\n\nDescribe the build skill\./);
@@ -253,7 +257,7 @@ test(
     assert.match(readFileSync(check.stdout.trim(), "utf8"), /## Findings/);
     // The reviewer, which lists neither Edit nor Write, can only read, and gets its own skills without their front
     // matter, then the standing rules its citation gate checks.
-    assert.deepEqual(allowedTools(dirname(check.stdout.trim())), ["Read(./**)"]);
+    assert.deepEqual(allowedTools(dirname(check.stdout.trim())), [`Read(/${clone(dirname(check.stdout.trim()))}/**)`]);
     const checkArgs = readFileSync(join(dirname(check.stdout.trim()), "args.txt"), "utf8");
     assert.match(checkArgs, /Do the review\.\n\nCite the check skill\.\n\n---\n\nAfter a rule\.\n\nA skill without front matter\.\n\n# Standing rules/);
     assert.doesNotMatch(checkArgs, /name: cite|Describe the build skill/);

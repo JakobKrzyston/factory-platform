@@ -108,7 +108,8 @@ runlog start "$RUN_LOG_ID" "$FACTORY" "$ROLE" "$FACTORY_SHA" "$MODEL" "$REPO" "$
 KEY_DIR=$(mktemp -d)
 # The clone is deleted when the script exits. The PR, the transcript and the
 # run directory's changes.patch hold everything worth keeping.
-CLONE_PARENT=$(mktemp -d)
+# Resolved, because Claude Code matches a file rule against the resolved path, and $TMPDIR is under a symlink on macOS (#168).
+CLONE_PARENT=$(realpath "$(mktemp -d)")
 GIT_PARENT=$(mktemp -d)
 # Every exit ends the run's row, with whatever the run directory holds by then.
 # Set only once this run's insert succeeded: a failed insert, such as a reused
@@ -373,13 +374,14 @@ if [[ $CONTRACT == meta ]]; then
 fi
 
 # The parser requires Read. A meta agent's file tools reach only its scope's paths; Bash can still write anywhere in the
-# clone, so the stop hook and the check after the run hold the scope.
-EDITABLE=("./**")
+# clone, so the stop hook and the check after the run hold the scope. The rules are absolute (// is the filesystem's root):
+# a relative one follows the session's current directory, which a cd in Bash moves (#168).
+EDITABLE=("/$WORKDIR/**")
 if [[ $CONTRACT == meta ]]; then
   EDITABLE=()
-  while IFS= read -r ALLOWED; do EDITABLE+=("./$ALLOWED"); done < <(jq -r '.allowed[] | if endswith("/") then . + "**" else . end' <<<"$META_SCOPE")
+  while IFS= read -r ALLOWED; do EDITABLE+=("/$WORKDIR/$ALLOWED"); done < <(jq -r '.allowed[] | if endswith("/") then . + "**" else . end' <<<"$META_SCOPE")
 fi
-ALLOWED_TOOLS=("Read(./**)")
+ALLOWED_TOOLS=("Read(/$WORKDIR/**)")
 for TOOL in Edit Write; do
   # Write is how an agent creates a file: Edit changes only existing ones, and dontAsk
   # refuses many sandboxed Bash commands that write, even inside the clone (#67).
