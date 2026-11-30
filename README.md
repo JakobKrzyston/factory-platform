@@ -19,6 +19,7 @@ flowchart LR
 
     G1[/"Gate: typecheck, lint, tests,<br/>PR states risk and evidence"/] -.-> M
     G2[/"Gate: every finding<br/>cites a rule"/] -.-> R
+    G3[/"Gate: review of this head<br/>has no blocking finding"/] -.-> H
     T & S & M & R -.->|question or failure| N([factory:needs-human])
 ```
 
@@ -26,17 +27,25 @@ flowchart LR
 - A role that hits a question stops at `factory:needs-human` with a comment. Answer it and re-add the label.
 - A review with a `blocking` finding sends the PR back to implement, at most twice; a third goes to `factory:needs-human` (#91). A second reviewer from another model family adds an advisory comment (#113).
 - The factory can open a PR but can never approve or merge one. A PR whose reviewed head has no `blocking` finding, green checks and no open review thread carries `merge-ready`, and `pnpm queue approve` merges those you confirm, as yourself (TL-34, #143).
-- For a change to documentation only, add `factory:docs` instead. The docs factory runs the same four roles with prompts for documentation, and its labels are `factory:docs-spec`, `factory:docs-implement` and `factory:docs-review` (TL-19).
-- Every Monday the maintenance factory opens an issue and proposes up to three more: places where the documentation says one thing and the code does another. Nothing is queued until a person adds `factory:ready` to a proposal (#94, [`factories/maintenance/`](factories/maintenance/README.md)).
-- Every Monday the meta factory opens an issue and proposes one change to another factory's definitions, aimed at that factory's worst metric in the run log. The draft PR names the metric and the direction it should move, touches nothing outside `factories/`, and is benchmarked before and after like any other change to a factory (TL-22, [`factories/meta/`](factories/meta/README.md)).
-- Every Monday the personal factory opens an issue and posts a research digest on it: the week's papers and Claude Code changes that bear on this project, from feeds the platform fetches, since agents have no network. Its work ends in a comment, not a PR (TL-24, [`factories/personal/`](factories/personal/README.md)).
+
+## The five factories
+
+The code factory above is one of five. Each is a directory under `factories/`, and all run on the same queue, gates and run log.
+
+| Factory | Starts when | Agents | Ends in |
+| --- | --- | --- | --- |
+| [`code`](factories/code/README.md) | a person adds `factory:ready` | triage, spec, implement, review | a reviewed PR |
+| [`docs`](factories/docs/README.md) | a person adds `factory:docs` | the same four, with prompts for documentation (TL-19) | a reviewed PR |
+| [`maintenance`](factories/maintenance/README.md) | every Monday | drift | up to three proposed issues: places where the documentation says one thing and the code another. None is queued until a person adds `factory:ready` (#94) |
+| [`meta`](factories/meta/README.md) | every Monday | improve | a draft PR changing another factory's definitions, aimed at that factory's worst metric in the run log. It touches nothing outside `factories/` and is benchmarked before and after (TL-22, TL-23) |
+| [`personal`](factories/personal/README.md) | every Monday | digest | a comment, not a PR: the week's papers and Claude Code changes that bear on this project, from feeds the platform fetches, since agents have no network (TL-24) |
 
 ## The layers
 
 ```mermaid
 flowchart TB
     subgraph F["factories/ — definitions only (Markdown and YAML)"]
-        A[agents] ~~~ TR[triggers] ~~~ SC[scorers] ~~~ SK[skills]
+        C[code] ~~~ DO[docs] ~~~ MA[maintenance] ~~~ ME[meta] ~~~ PE[personal]
     end
     subgraph P["platform/ — code shared by every factory"]
         Q[queue] ~~~ GA[gates] ~~~ RL[run log] ~~~ D[dashboard] ~~~ B[bench]
@@ -49,7 +58,7 @@ flowchart TB
     E -.->|meta-factory proposes changes,<br/>the benchmark must agree| F
 ```
 
-There are five factories: `code`, `docs`, `maintenance`, `meta` and `personal`. Creating one is copying a directory under `factories/`, and `pnpm split-factory` divides one by moving agent and trigger folders (TL-21). The docs factory is a copy of the code factory with its agents and triggers edited, and no file outside `factories/` had to change for it to run ([note](docs/notes/19-second-factory.md)). Nothing in `platform/` names a factory. The replay harness and the `tests` and `scope` scorers still name the code factory's roles, so a copy keeps those names.
+Creating a factory is copying a directory under `factories/`, and `pnpm split-factory` divides one by moving agent and trigger folders (TL-21). The docs factory is a copy of the code factory with its agents and triggers edited, and no file outside `factories/` had to change for it to run ([note](docs/notes/19-second-factory.md)). Nothing in `platform/` names a factory. The replay harness and the `tests` and `scope` scorers still name the code factory's roles, so a copy keeps those names.
 
 ## Key design decisions
 
