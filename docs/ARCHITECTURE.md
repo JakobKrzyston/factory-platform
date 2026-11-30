@@ -131,6 +131,10 @@ The review gate (`.github/workflows/review.yml`, `platform/gates/review-status.t
 
 Tested by: TL-34 (`docs/notes/34-review-gate.md`).
 
+Two rulesets, because bypass is per ruleset: one ruleset would let the owner skip checks along with review. `pnpm check-merge-gate` proves the gate from the App's side by opening a PR, trying to approve and merge it, and expecting both to be refused.
+
+Tested by: TL-10. Revisit when a second factory gets its own App: an App with write access can approve a PR it did not open, so two factory Apps could approve each other's PRs. Until then every factory shares one App.
+
 ### One batch pass approves the merge-ready PRs (#143)
 
 Rule 1 costs the owner attention, one context switch per PR, more than it costs time. So a factory PR whose current head has everything a person would check first gets a `merge-ready` label, and one command takes the owner through all of them.
@@ -139,10 +143,6 @@ Rule 1 costs the owner attention, one context switch per PR, more than it costs 
 - **The approval stays the owner's.** `pnpm queue approve <owner/repo>` (`platform/queue/approve.ts`) first asks GitHub who the token belongs to, and stops if it cannot say (an App installation token or `GITHUB_TOKEN`) or if the account is not a person. It judges each labelled PR again at its current head and removes the label from one that no longer qualifies. For the rest it prints the title, size, first line of the Risk section and every finding of the factory's review, then asks. For each PR the owner confirms, it marks the draft ready, approves it pinned to that head (`commit_id`), and merges with `--match-head-commit`, so a push after the PR was shown makes GitHub refuse the merge. The rulesets and the App's rights are unchanged.
 
 Tested by: #143 (`docs/notes/143-merge-ready.md`).
-
-Two rulesets, because bypass is per ruleset: one ruleset would let the owner skip checks along with review. `pnpm check-merge-gate` proves the gate from the App's side by opening a PR, trying to approve and merge it, and expecting both to be refused.
-
-Tested by: TL-10. Revisit when a second factory gets its own App: an App with write access can approve a PR it did not open, so two factory Apps could approve each other's PRs. Until then every factory shares one App.
 
 ### The run log is a table, not a log file (TL-11)
 

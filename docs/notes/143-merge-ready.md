@@ -57,7 +57,7 @@ Descriptions and threads are as they stand today.
 | **Not labelled:** description ends with `Implements TL-` and no number | 53, 62, 70 |
 | **Labelled** | 77, 78, 95, 98, 99, 103, 104, 112, 114, 117, 119, 122, 123, 125, 144, 145, 150 |
 
-Neither #63 nor #118 would have been labelled, and those two are the only PRs that needed a fix after merge. The bare-trailer check postdates 53, 62 and 70, so today's factory would not have written those descriptions.
+Neither #63 nor #118 would have been labelled. They are the only two of #102's 20 PRs that needed a fix after merge; #144, #145 and #150 came later and were not checked for one. The bare-trailer check postdates 53, 62 and 70, so today's factory would not have written those descriptions.
 
 **The label is not a verdict on the code.** A person changed six of the 17 labelled PRs before merging them (78, 95, 98, 99, 103 and 122 in #102's ground truth). The table judges their merged heads, after those changes. At the hand-off head, the factory's last commit, #98 and #122 had failing `checks`, so they would not have carried the label. #78, #95, #99 and #103 had green checks and a clean review, so they would have been labelled while still needing a person's change. That is 4 of the 15 PRs labelled at hand-off. Merge-ready means the gates have nothing left to say, not that reading the diff is optional, and that is why the pass prints the findings.
 
