@@ -4,18 +4,19 @@
 # again at its head before merging it.
 #
 # Every run judges every open PR afresh, so a newer run makes a running one moot and nothing depends on which event
-# came first. A push to a PR starts one, and so does the end of every run of the workflows that set the head's
-# checks: CI's `checks`, the benchmark gate's and the review gate's statuses. Those statuses are set with
-# GITHUB_TOKEN, whose events start no workflow, so `status` would never fire; workflow_run does. Both events run
-# main's workflow on main's checkout, and no PR code runs: the script reads PRs through the API.
+# came first. The end of every run of the workflows that set the head's checks starts one: CI's `checks`, the
+# benchmark gate's and the review gate's statuses. Those statuses are set with GITHUB_TOKEN, whose events start no
+# workflow, so `status` would never fire; workflow_run does. It runs main's workflow on main's checkout, and no PR
+# code runs: the script reads PRs through the API.
+#
+# Not pull_request_target: its runs show on the PR, and one that a newer run cancels shows as a red X. A push starts
+# the three workflows above, so the label still follows the head. A description edit changes it at the next check run.
 #
 # Not pull_request_review or pull_request_review_comment: those run the PR's own copy of this workflow, so an
 # agent-written branch could run its code with this token. A review thread opened or resolved changes the label at
-# the next push or check run instead, and the batch pass reads the threads itself.
+# the next check run instead, and the batch pass reads the threads itself.
 name: Merge-ready label
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_run:
     workflows: [CI, Benchmark gate, Review gate]
     types: [completed]

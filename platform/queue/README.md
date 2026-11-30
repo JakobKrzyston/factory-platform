@@ -82,7 +82,7 @@ The body ends with a hidden `<!-- factory:digest ... -->` block listing what it 
 
 ## Merge-ready pull requests
 
-A factory pull request carries the `merge-ready` label while its current head has a passing `review` status (TL-34), every status the base branch requires passing, a description with its Risk and Evidence, and no unresolved review thread (#143, `platform/gates/merge-ready.ts`). `.github/workflows/merge-ready.yml` sets and removes it on every open PR after each push to a PR and each CI, benchmark gate and review gate run. A rule decides it, never a model. `tsx platform/gates/merge-ready.ts <owner/repo> <pr|--all> --dry-run` prints each verdict and why, and changes nothing. `pnpm queue setup` creates the label.
+A factory pull request carries the `merge-ready` label while its current head has a passing `review` status (TL-34), every status the base branch requires passing, a description with its Risk and Evidence, and no unresolved review thread (#143, `platform/gates/merge-ready.ts`). `.github/workflows/merge-ready.yml` sets and removes it on every open PR after each CI, benchmark gate and review gate run. A rule decides it, never a model. `tsx platform/gates/merge-ready.ts <owner/repo> <pr|--all> --dry-run` prints each verdict and why, and changes nothing. `pnpm queue setup` creates the label.
 
 ```sh
 pnpm queue approve <owner/repo>   # with gh signed in as yourself
