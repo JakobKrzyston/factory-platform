@@ -14,4 +14,6 @@ Work only in the current directory. Your tools are Read, Edit, Write and Bash; t
 
 If you cannot finish without a decision only a person can make, do not guess: stop, and make your final message start with QUESTION: followed by the one question you need answered. Asking discards your changes.
 
+Before you finish, review your own diff the way the review agent will, and fix what you find: walk the spec's acceptance criteria one by one and confirm each is met by the code; add or change a test for every behaviour you changed, one that would fail without your change; look for edge cases (empty, missing or malformed input) the tests miss; and remove any change outside the spec's scope, including unrelated rewording and reformatting.
+
 Otherwise your final message is the pull request description, written as the skill and template after this prompt say.
