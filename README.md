@@ -10,23 +10,19 @@ Add `factory:ready` to an issue. Four agents run in turn, each a separate, confi
 
 ```mermaid
 flowchart LR
-    I([Issue]) -->|ready| T[Triage]
-    T -->|spec| S[Spec]
-    S -->|implement| M[Implement]
-    M -->|review| R[Review]
-    R -->|in-review| H{{Human merges}}
-    R -.->|blocking finding| M
+    I([Issue]) --> T[Triage] --> S[Spec] --> M[Implement] --> R[Review] --> H{{Human merges}}
+    R -.->|blocking| M
 ```
 
-Each arrow is a label, all prefixed `factory:`. Each role runs under a gate it cannot skip: a Stop hook outside the model refuses an answer that fails it.
+Each role runs under a gate it cannot skip: a Stop hook outside the model refuses an answer that fails it.
 
-| Role | Model | Does | Gate |
-| --- | --- | --- | --- |
-| Triage | Haiku | sizes the work, or asks | none |
-| Spec | Sonnet | plans the change | the spec names one command that fails before the change and passes after |
-| Implement | Sonnet | opens a draft PR | typecheck, lint, tests and the spec's command pass; the PR states risk and evidence |
-| Review | Sonnet | comments, having seen only the spec and the diff | every finding cites a standing rule |
-| Merge | a person | approves and merges | the review of this head has no `blocking` finding |
+| Role | Starts on | Model | Does | Gate |
+| --- | --- | --- | --- | --- |
+| Triage | `factory:ready` | Haiku | sizes the work, or asks | none |
+| Spec | `factory:spec` | Sonnet | plans the change | the spec names one command that fails before the change and passes after |
+| Implement | `factory:implement` | Sonnet | opens a draft PR | typecheck, lint, tests and the spec's command pass; the PR states risk and evidence |
+| Review | `factory:review` | Sonnet | comments, having seen only the spec and the diff | every finding cites a standing rule |
+| Merge | `factory:in-review` | a person | approves and merges | the review of this head has no `blocking` finding |
 
 - A role that hits a question stops at `factory:needs-human` with a comment. Answer it and re-add the label.
 - A review with a `blocking` finding sends the PR back to implement, at most twice; a third goes to `factory:needs-human` (#91). A second reviewer from another model family adds an advisory comment (#113).
@@ -62,7 +58,7 @@ flowchart LR
     end
     F -->|run by| P
     P -->|a row per run| E
-    E -.->|meta proposes a change| F
+    F -.->|meta reads it,<br/>proposes a change| E
 ```
 
 Factories are definitions only, in Markdown and YAML; the platform is the code every factory shares; the evidence is what the meta factory reads before it proposes a change, and what the benchmark judges that change by.
