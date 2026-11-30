@@ -88,4 +88,12 @@ The owner already merges several PRs per sitting: 18 sittings for 23 PRs. The me
 - **After.** The "after" columns need batch passes that have not happened yet. Once about ten factory PRs have merged through `pnpm queue approve`, rerun both measurements the same way and add the column. For dwell: `SELECT count(*), sum(seconds)/3600.0, percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds)/3600 FROM transitions WHERE label = 'factory:in-review' AND entered_at > '<merge date>'`.
 - **Not yet run on GitHub.** The workflow takes effect from `main`, so it first runs on the first PR event after this merges. `pnpm queue setup` creates the label with its colour. Without that, the first `POST` creates it with GitHub's default colour.
 - **`review` is not yet required on `main`.** `GET /rules/branches/main` today lists only `checks` and `benchmark`, so `pnpm merge-gate` has not been rerun since TL-34. The label checks `review` itself, so this does not weaken it.
-- **Review threads** change the label only at the next push or check run (see Happened).
+- **Review threads and description edits** change the label only at the next CI, benchmark gate or review gate run (see Happened and the trigger change below).
+
+## Trigger change, 2026-11-30
+
+The label workflow no longer runs on `pull_request_target`. The Happened section describes the first version.
+
+- **Why.** Runs share one concurrency group, and a newer one cancels an older one. A cancelled `pull_request_target` run shows on the PR as a failed `label` check. #158 got one: editing the description of #152, already merged, started a run that cancelled #158's. `workflow_run` runs belong to `main`, so a cancelled one does not show on a PR.
+- **What it costs.** A push no longer starts a label run itself, so a stale label stays until the first of the three gates finishes (the review gate took 15 s on #158). A description edit waits for the next such run. The batch pass judges each PR again at its head, so neither lets a PR through.
+- **The December 2 block.** From 2026-12-02 GitHub blocks `pull_request_target` in public repositories unless an Actions event policy allows it. `benchmark` is required and comes only from a `pull_request_target` workflow, so PRs could not have merged. A repository policy, "Allow pull_request_target in the gates", now targets `benchmark.yml`, `review.yml`, `cross-review.yml` and `merge-ready.yml` and allows `pull_request_target`, `issue_comment` and `workflow_run`. By GitHub's docs a policy permits only the events it lists, so a new event on one of those four must be added to it, and so must a new workflow that uses `pull_request_target`. The block itself has not been observed.
