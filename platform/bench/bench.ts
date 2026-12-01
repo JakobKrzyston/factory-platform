@@ -9,7 +9,7 @@
  *  starting runs once the benchmark has spent that much; a run can overshoot it by up to its role's budget_usd. */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -28,6 +28,8 @@ export type Result = {
   cost_usd: number | null;
   wall_seconds: number | null;
   scores: Score[];
+  /** What a stage that ended `done` hands the next one: its text, or the path of implement's patch. */
+  output?: string;
 };
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -58,10 +60,11 @@ function prHead(root: string, c: Case): string {
  *    ref: any git ref or commit; the run log records the commit as factory_sha.
  *    cases: the cases to replay.
  *    maxUsd: no run starts once the runs so far cost this much; the rest are `skipped`.
- *  Returns: one result per stage that ran or was skipped.
+ *    reuse: results of another ref's benchmark to use as they are, instead of running those stages again (#177).
+ *  Returns: one result per stage that ran, was reused or was skipped.
  *  Raises: if the ref is unknown, its run-issue.sh cannot replay, or it has no such factory, or a review-only
  *  case's PR has no merge commit in the repository. */
-export async function bench(root: string, factory: string, ref: string, cases: Case[], maxUsd: number): Promise<Result[]> {
+export async function bench(root: string, factory: string, ref: string, cases: Case[], maxUsd: number, reuse: Result[] = []): Promise<Result[]> {
   const sha = git(root, ["rev-parse", "--verify", `${ref}^{commit}`]);
   const source = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const repo = git(root, ["remote", "get-url", "origin"]).match(/github\.com[:/](.+?)(\.git)?$/)?.[1];
@@ -99,7 +102,21 @@ export async function bench(root: string, factory: string, ref: string, cases: C
         const comments: { user: { login: string }; body: string }[] = [];
         let patch = "";
         const login = process.env.FACTORY_BOT || "factory";
+        // The bodies the factory workflow posts, without their run log links.
+        const handOn = (role: string, output: string) => {
+          if (role === "triage") comments.push({ user: { login }, body: `**Triage**\n\n${output}` });
+          if (role === "spec") comments.push({ user: { login }, body: output });
+          if (role === "implement") patch = output;
+        };
         for (const role of c.stages) {
+          const reused = reuse.find((r) => r.case === c.id && r.role === role);
+          if (reused) {
+            results.push(reused);
+            // It ended its case there too.
+            if (reused.output === undefined) break;
+            handOn(role, reused.output);
+            continue;
+          }
           if (spent >= maxUsd) {
             results.push({ case: c.id, role, outcome: "skipped", checks_passed: null, cost_usd: null, wall_seconds: null, scores: [] });
             continue;
@@ -159,10 +176,9 @@ export async function bench(root: string, factory: string, ref: string, cases: C
           results.push(result);
           spent += result.cost_usd ?? 0;
           if (run.status !== 0) break;
-          // The bodies the factory workflow posts, without their run log links.
-          if (role === "triage") comments.push({ user: { login }, body: `**Triage**\n\n${out}` });
-          if (role === "spec") comments.push({ user: { login }, body: out });
-          if (role === "implement") patch = out;
+          // The patch's real path, since the link it was printed through is removed with the clone.
+          result.output = role === "implement" ? realpathSync(out) : out;
+          handOn(role, result.output);
         }
       }
     } finally {

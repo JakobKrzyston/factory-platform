@@ -2,7 +2,7 @@
  *  to GitHub and mark its rows benchmark. Run: pnpm test */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -401,3 +401,64 @@ test(
     await specDb.close();
   },
 );
+
+test("bench uses another benchmark's results for the stages given to it, hands them on, and ends a case where they ended", () => {
+  const work = mkdtempSync(join(tmpdir(), "bench-reuse-"));
+  const root = join(work, "root");
+  mkdirSync(join(root, "scripts"), { recursive: true });
+  mkdirSync(join(root, "factories/demo"), { recursive: true });
+  writeFileSync(join(root, "factories/demo/factory.yaml"), "\n");
+  // Stands in for run-issue.sh: records the role and the comments it was given, then answers.
+  writeFileSync(
+    join(root, "scripts/run-issue.sh"),
+    `#!/usr/bin/env bash\nprintf '%s %s\\n' "$1" "$(jq -c '[.comments[].body]' "$REPLAY")" >> "${work}/runs.log"\necho '' > "${work}/$1.out"\nif [[ $1 == triage ]]; then echo "a note"; else echo "${work}/$1.out"; fi\n`,
+  );
+  sh(root, "git", "init", "--quiet", "--initial-branch=main");
+  sh(root, "git", "remote", "add", "origin", "https://github.com/o/r.git");
+  sh(root, "git", "add", "-A");
+  sh(root, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "factory");
+  const sha = sh(root, "git", "rev-parse", "HEAD");
+  sh(root, "git", "update-ref", "refs/remotes/origin/main", sha);
+  sh(root, "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  const bin = join(work, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "pnpm"), "#!/usr/bin/env bash\n");
+  chmodSync(join(bin, "pnpm"), 0o755);
+
+  const result = (id: string, role: string, outcome: string, output?: string) => ({
+    case: id, role, outcome, checks_passed: null, cost_usd: 0.01, wall_seconds: 1, scores: [], output,
+  });
+  const reuse = [
+    result("1-passed", "triage", "done", "kept note"),
+    result("1-passed", "spec", "done", "<!-- factory:spec -->\nkept spec"),
+    result("2-asked", "triage", "needs_human"),
+  ];
+  const cases = ["1-passed", "2-asked"].map((id) => ({
+    id, issue: 1, pr: null, base_sha: sha, role: "implement", stages: ["triage", "spec", "implement"], files: [], checks: "", title: "T", body: "B", expected: "",
+  }));
+  const driver = join(work, "driver.mts");
+  writeFileSync(
+    driver,
+    `import { bench } from ${JSON.stringify(join(REPO_ROOT, "platform/bench/bench.ts"))};
+const [root, cases, reuse] = JSON.parse(process.argv[2]);
+process.stdout.write(JSON.stringify(await bench(root, "demo", "main", cases, 10, reuse)));\n`,
+  );
+  // bench refuses a checkout outside the home directory, and opens its run log under the working directory.
+  const run = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), driver, JSON.stringify([root, cases, reuse])], {
+    cwd: root,
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: work, DATABASE_URL: "", FACTORY_BOT: "" },
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const results: { case: string; role: string; output?: string }[] = JSON.parse(run.stdout);
+  assert.deepEqual(
+    results.map((r) => `${r.case} ${r.role}`),
+    ["1-passed triage", "1-passed spec", "1-passed implement", "2-asked triage"],
+  );
+  // Only implement ran, on the reused triage note and spec.
+  assert.equal(
+    readFileSync(join(work, "runs.log"), "utf8"),
+    `implement ${JSON.stringify(["**Triage**\n\nkept note", "<!-- factory:spec -->\nkept spec"])}\n`,
+  );
+  assert.equal(results[2].output, realpathSync(join(work, "implement.out")));
+});

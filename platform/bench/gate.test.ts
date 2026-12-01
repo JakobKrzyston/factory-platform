@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { type Grade, MEASURES, readScorers } from "../scorers/scorers";
 import type { Result } from "./bench";
 import { readCases } from "./cases";
-import { RULES, branchRule, compare, gate, metaChange, newFailures } from "./gate";
+import { RULES, branchRule, compare, gate, metaChange, newFailures, unreachedRoles } from "./gate";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -318,4 +318,112 @@ test("a seeded patch that changes a file far outside the case's files is blocked
     assert.equal(row.regressed, true, JSON.stringify(seeded));
     assert.deepEqual(row.allowed, { op: ">=", value: 1 });
   }
+});
+
+test("a change cannot reach the stages before the first agent it changes, and anything else in the factory reaches every stage", () => {
+  const roles = (...paths: string[]) => unreachedRoles("code", paths.map((path) => `factories/${path}`));
+  assert.deepEqual(roles("code/agents/implement/agent.md"), ["triage", "spec"]);
+  assert.deepEqual(roles("code/agents/review/skills/cite-standards/SKILL.md"), ["triage", "spec", "implement"]);
+  assert.deepEqual(roles("code/agents/review/agent.md", "code/agents/spec/agent.md"), ["triage"]);
+  assert.deepEqual(roles("code/agents/triage/agent.md"), []);
+  for (const path of ["skills/pr-description/SKILL.md", "factory.yaml", "agents/README.md", "agents/implementer/agent.md", "agents/implement"]) {
+    assert.deepEqual(roles("code/agents/implement/agent.md", `code/${path}`), [], path);
+  }
+  // Another factory's change is that factory's.
+  assert.deepEqual(roles("code/agents/review/agent.md", "docs/agents/triage/agent.md"), ["triage", "spec", "implement"]);
+});
+
+/** A run as the gate's comment on #170 recorded it: `<case> <role> <outcome> <scorer score>...`. */
+function recorded(lines: string): Result[] {
+  return lines.trim().split("\n").map((line) => {
+    const [c, role, outcome, ...scores] = line.trim().split(/\s+/);
+    const pairs = scores.map((s) => s.split("="));
+    return {
+      case: c, role, outcome, checks_passed: null, wall_seconds: 10,
+      cost_usd: Number(pairs.find(([scorer]) => scorer === "cost")?.[1]),
+      scores: pairs.map(([scorer, score]) => ({ scorer, score: Number(score), reason: "" })),
+      output: outcome === "done" ? `${c} ${role}` : undefined,
+    };
+  });
+}
+
+// #170 changed only agents/implement/agent.md. These are the two sides' runs, from its benchmark comment.
+const BEFORE_170 = recorded(`
+  11 spec done cost=0.06 outcome=0.55
+  32 triage needs_human cost=0.003 decision=0.95
+  33 triage needs_human cost=0.003 decision=0.97
+  34 spec done cost=0.067 outcome=1
+  35 triage needs_human cost=0.003 decision=0.98
+  4 review done cost=0.061 findings=3 outcome=0
+  41 spec done cost=0.063 outcome=0.75
+  5 review done cost=0.081 findings=3 outcome=0
+  52 triage done cost=0.002 decision=0.74
+  52 spec done cost=0.025 outcome=1
+  52 implement done cost=0.061 scope=1 tests=1
+  52 review done cost=0.019 findings=0 outcome=1
+  55 triage done cost=0.003 decision=0.88
+  60 triage done cost=0.002 decision=0.4
+  60 spec done cost=0.03 outcome=0.9
+  60 implement done cost=0.072 scope=1 tests=1
+  60 review done cost=0.029 findings=0 outcome=1
+  61 triage done cost=0.004 decision=0.96
+  61 spec done cost=0.031 outcome=1
+  61 implement done cost=0.048 scope=1 tests=1
+  61 review done cost=0.023 findings=0 outcome=1`);
+const AFTER_170 = recorded(`
+  11 spec done cost=0.046 outcome=0.7
+  32 triage needs_human cost=0.003 decision=0.96
+  33 triage needs_human cost=0.003 decision=0.98
+  34 spec done cost=0.063 outcome=1
+  35 triage needs_human cost=0.003 decision=0.98
+  4 review done cost=0.057 findings=4 outcome=0
+  41 spec done cost=0.044 outcome=0.563
+  5 review done cost=0.085 findings=2 outcome=0
+  52 triage done cost=0.003 decision=0.59
+  52 spec done cost=0.026 outcome=1
+  52 implement done cost=0.056 scope=1 tests=1
+  52 review done cost=0.019 findings=0 outcome=1
+  55 triage needs_human cost=0.002 decision=0.96
+  60 triage needs_human cost=0.002 decision=0.19
+  61 triage done cost=0.002 decision=0.94
+  61 spec done cost=0.029 outcome=0.75
+  61 implement done cost=0.04 scope=1 tests=1
+  61 review done cost=0.017 findings=0 outcome=1`);
+
+/** The benchmark of #170's two sides, as bench runs it: a reused stage is used, and any other is the recorded one. The
+ *  after side recorded no implement or review for case 60, since triage stopped it: they are the before side's. */
+const bench170 = (mergeBase: string) => async (_root: string, _factory: string, ref: string, _cases: unknown, _usd: number, reuse: Result[] = []) => {
+  if (ref === mergeBase) return BEFORE_170;
+  const ran = AFTER_170.filter((r) => !reuse.some((x) => x.case === r.case && x.role === r.role));
+  const passedOn = (c: string) => reuse.some((r) => r.case === c && r.role === "triage" && r.output !== undefined);
+  return [...reuse, ...ran, ...(passedOn("60") ? BEFORE_170.filter((r) => r.case === "60" && ["implement", "review"].includes(r.role)) : [])];
+};
+
+/** A code factory graded by the six scorers, whose branch `change` changes this one file. */
+function judgedRepo(path: string): { root: string; mergeBase: string } {
+  const root = repo();
+  for (const m of ["decision", "outcome"]) write(root, `factories/code/scorers/${m}/scorer.md`, `---\nmeasure: ${m}\n---\nWhat ${m} means.\n`);
+  commit(root, "judges");
+  branch(root, "change", { [path]: "Changed.\n" });
+  return { root, mergeBase: sh(root, "rev-parse", "main") };
+}
+
+test("replaying #170 passes: its change to implement cannot have made triage stop case 60, so after starts from before's triage and spec", async () => {
+  const { root, mergeBase } = judgedRepo("factories/code/agents/implement/agent.md");
+  const result = await gate(root, "main", "change", [], 10, bench170(mergeBase));
+  assert.equal(result.summary, "passed");
+  assert.match(result.comment ?? "", /The PR changes only later agents, so triage and spec ran once, before, and after starts from those results\./);
+  // As recorded, with every stage run again, it was blocked.
+  const names = ["cost", "decision", "findings", "outcome", "scope", "tests"].map((m) => ({ name: m, measure: m }));
+  const blocked = compare(names, BEFORE_170, AFTER_170).filter((row) => row.regressed).map((row) => row.scorer);
+  assert.deepEqual(blocked, ["cost", "outcome", "scope", "tests"]);
+});
+
+test("a seeded triage change that stops an issue triage must pass on is still blocked: the same results, from a change that reaches triage", async () => {
+  const { root, mergeBase } = judgedRepo("factories/code/agents/triage/agent.md");
+  const result = await gate(root, "main", "change", [], 10, bench170(mergeBase));
+  assert.equal(result.blocked, true);
+  assert.equal(result.summary, "blocked: factories/code cost regressed, factories/code outcome regressed, factories/code scope regressed, factories/code tests regressed");
+  assert.match(result.comment ?? "", /- tests scored these before but not after: 60 implement\./);
+  assert.doesNotMatch(result.comment ?? "", /ran once/);
 });
