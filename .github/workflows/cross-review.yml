@@ -18,9 +18,12 @@ permissions:
   pull-requests: write
 
 jobs:
-  review:
-    # Factory branches from this repository only: a fork's PR would spend the key on anyone's diff.
-    if: startsWith(github.event.pull_request.head.ref, 'factory/issue-') && github.event.pull_request.head.repo.full_name == github.repository
+  # Not `review`: that is a required context, and this job's check shows on the PR's head, so a failure here would
+  # count as a failed required check (#170).
+  cross-review:
+    # Factory branches from this repository only: a fork's PR would spend the key on anyone's diff. Not a meta agent's
+    # branch, `factory/issue-<n>-meta-...` (TL-22): the meta factory writes no spec to review against.
+    if: startsWith(github.event.pull_request.head.ref, 'factory/issue-') && !contains(github.event.pull_request.head.ref, '-meta-') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: factory
     # One review per PR at a time, and every head gets its own: a cancelled run would leave its row running.
