@@ -96,3 +96,17 @@ test("the workflow runs main's code and never fetches the PR's, and the reviewer
   assert.doesNotMatch(workflow + code, /pulls\/[^"`]*\/reviews|pr review|APPROVE/);
   assert.match(code, /`repos\/\$\{repo\}\/issues\/\$\{pr\}\/comments`/);
 });
+
+test("the workflow skips a meta agent's branch, and no job takes a required check's name (#170)", () => {
+  const workflow = readFileSync(".github/workflows/cross-review.yml", "utf8");
+  assert.match(workflow, /^ {4}if: .* && !contains\(github\.event\.pull_request\.head\.ref, '-meta-'\) && /m);
+
+  const ruleset: { rules: { parameters: { required_status_checks: { context: string }[] } }[] } = JSON.parse(
+    readFileSync(".github/rulesets/main-green-checks.json", "utf8"),
+  );
+  const required = ruleset.rules.flatMap((rule) => rule.parameters.required_status_checks.map((check) => check.context));
+  const jobs = [...workflow.slice(workflow.indexOf("\njobs:")).matchAll(/^ {2}([\w-]+):$/gm)].map((match) => match[1]);
+  assert.deepEqual(jobs, ["cross-review"]);
+  assert.deepEqual(jobs.filter((job) => required.includes(job)), []);
+  assert.doesNotMatch(workflow, /^ {4}name:/m);
+});
