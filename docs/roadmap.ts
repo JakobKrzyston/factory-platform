@@ -226,6 +226,7 @@ export const OUTCOMES: Outcome[] = [
         workType: "security",
         team: "platform",
         target: "2026-Q4",
+        status: "done",
         acceptance: [
           "The status is pending until the review of the current head posts, fails while it has a `blocking` finding, and passes otherwise; PRs the factory did not open pass at once.",
           "`main: green checks` requires it, and only the owner can override a finding.",
@@ -445,6 +446,7 @@ export const OUTCOMES: Outcome[] = [
         workType: "feature",
         team: "platform",
         target: "2027-Q2",
+        status: "done",
         acceptance: [
           "`pnpm split-factory <from> <to> --agents a,b` produces two valid factories.",
           "Run log rows keep their original factory name so history is not rewritten.",
@@ -468,6 +470,7 @@ export const OUTCOMES: Outcome[] = [
         workType: "feature",
         team: "agents",
         target: "2027-Q2",
+        status: "done",
         userVisible: true,
         productNote: "The system suggests its own improvements, backed by its own numbers.",
         acceptance: [
@@ -483,6 +486,7 @@ export const OUTCOMES: Outcome[] = [
         workType: "infrastructure",
         team: "measurement",
         target: "2027-Q2",
+        status: "done",
         acceptance: [
           "The comparison table is a PR comment with before and after columns.",
           "A seeded regression is blocked by the gate in a test.",
@@ -509,6 +513,7 @@ export const OUTCOMES: Outcome[] = [
         workType: "feature",
         team: "measurement",
         target: "2027-Q2",
+        status: "done",
         acceptance: [
           "Each new distress line gets an area, or `unsorted` when the answer is refused, missing, errored or below 0.8 confidence; no line is dropped.",
           "Every decision call is a row in its own `decisions` table with model, answer, probability, confidence, tokens, cost and latency.",

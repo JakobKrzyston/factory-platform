@@ -159,7 +159,7 @@ Branch protection ensures no factory PR merges without a human approval, however
 
 ### TL-34: A factory PR merges only after a review without a blocking finding
 
-security · platform · 2026-Q4
+security · platform · 2026-Q4 · done
 
 A required `review` status keeps a factory PR unmergeable until the factory's review of its head has posted with no `blocking` finding. #102 found two of 20 factory PRs merged with a real blocking finding, one before its review had posted.
 
@@ -330,7 +330,7 @@ A script that checks a factory directory: one foreman, every trigger names an ex
 
 ### TL-21: Split tooling
 
-feature · platform · 2027-Q2
+feature · platform · 2027-Q2 · done
 
 A command that moves chosen agent folders, triggers and scorers from one factory into a new one, rewires the labels, and validates both results, for when the run log shows one factory doing two different jobs.
 
@@ -349,7 +349,7 @@ A meta-factory whose work items are the other factories' definitions. It reads t
 
 ### TL-22: Meta-agent proposes factory changes from the run log
 
-feature · agents · 2027-Q2
+feature · agents · 2027-Q2 · done
 
 An agent that reads the dashboard's data, picks the worst metric, and opens a PR against the responsible factory's files with a one-paragraph hypothesis. It edits only files under `factories/`.
 
@@ -360,7 +360,7 @@ An agent that reads the dashboard's data, picks the worst metric, and opens a PR
 
 ### TL-23: Benchmark gate on meta-pull requests
 
-infrastructure · measurement · 2027-Q2
+infrastructure · measurement · 2027-Q2 · done
 
 A meta-PR runs the benchmark on both the current and the proposed factory and posts the comparison. It can only be merged if no scorer regressed beyond a stated tolerance.
 
@@ -382,7 +382,7 @@ A factory for non-code work (research digests, personal admin) built from the sa
 
 ### TL-33: Distress lines are grouped by platform area
 
-feature · measurement · 2027-Q2
+feature · measurement · 2027-Q2 · done
 
 A decision model sorts each new `DISTRESS:` line into a platform area listed in platform code, so the dashboard and the meta-agent see what keeps going wrong instead of a raw list. Proposed by #102, where 55 of 62 lines came from three problems.
 
