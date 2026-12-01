@@ -1,7 +1,7 @@
 /** The benchmark gate on meta-pull requests (TL-23). A meta-PR is one whose every changed file is under
  *  `factories/`. The gate benchmarks each factory it changes twice: before (the PR's merge-base) and after (its
  *  head). It compares each scorer's mean and blocks the PR when one regressed beyond the tolerance stated in RULES.
- *  Exports RULES, META_AGENT_BRANCH, metaChange, branchRule, compare, newFailures, formatComment and gate.
+ *  Exports RULES, META_AGENT_BRANCH, metaChange, branchRule, unreachedRoles, compare, newFailures, formatComment and gate.
  *
  *  pnpm bench-gate <base-ref> <head-ref> --out <file> [--case <id>] [--max-usd <n>]
  *  pnpm bench-gate <base-ref> <head-ref> --classify [--branch <head-branch>]
@@ -19,7 +19,7 @@ import { parseArgs } from "node:util";
 
 import { type Scorer, readScorers } from "../scorers/scorers";
 import { type Result, bench, formatSummary } from "./bench";
-import { type Case, readCases } from "./cases";
+import { type Case, ROLES, type Role, readCases } from "./cases";
 
 /** Which way a measure improves, and how far its mean may move the other way, as a fraction of the before mean.
  *  `better: null` means the measure is shown but never blocks. These live here, not in a factory's scorer.md,
@@ -51,6 +51,8 @@ export type Change =
       meta: true;
       mergeBase: string;
       head: string;
+      /** Every file the PR changes. */
+      files: string[];
       /** Factories present at both commits with a changed file: these are benchmarked. */
       factories: string[];
       /** Why each other changed factory is not benchmarked. */
@@ -71,8 +73,8 @@ export type Row = {
   regressed: boolean;
 };
 
-/** A benchmarked factory: its scorer rows, its newly failed runs, and each side's results. */
-export type FactoryReport = { factory: string; rows: Row[]; failed: string[]; before: Result[]; after: Result[] };
+/** A benchmarked factory: its scorer rows, its newly failed runs, the roles the PR cannot reach, and each side's results. */
+export type FactoryReport = { factory: string; rows: Row[]; failed: string[]; unreached: Role[]; before: Result[]; after: Result[] };
 
 const blocks = (report: FactoryReport) => report.failed.length > 0 || report.rows.some((row) => row.regressed);
 
@@ -121,7 +123,7 @@ export function metaChange(root: string, base: string, head: string): Change {
     else if (after) unbenched.push(`factories/${name} is new, so there is no before to compare it with.`);
     else unbenched.push(`factories/${name} is removed, so there is no after to benchmark.`);
   }
-  return { meta: true, mergeBase, head: headSha, factories, unbenched };
+  return { meta: true, mergeBase, head: headSha, files, factories, unbenched };
 }
 
 /** The branch run-issue.sh gives a meta agent's PR (TL-22): `factory/issue-<n>-meta-<stamp>-<suffix>`. */
@@ -137,6 +139,21 @@ export const META_AGENT_BRANCH = /^factory\/issue-\d+-meta-/;
 export function branchRule(branch: string, change: Change): string | null {
   if (!META_AGENT_BRANCH.test(branch) || change.meta) return null;
   return `${branch} is a meta agent's branch, which may change only files under factories/, but ${change.reason}`;
+}
+
+/** The roles a change to a factory cannot reach: those before the first one it changes, in chain order. A run reads its
+ *  own folder under agents/ and, from the rest of the factory, only skills/ (scripts/run-issue.sh). So a PR that changes
+ *  only agents' folders leaves every earlier stage as it was, and a different result there is noise (#177).
+ *
+ *  Args:
+ *    factory: the changed factory.
+ *    files: every file the PR changes.
+ *  Returns: the roles, none if a file of the factory is outside its roles' folders. */
+export function unreachedRoles(factory: string, files: string[]): Role[] {
+  const changed = files
+    .filter((file) => file.startsWith(`factories/${factory}/`))
+    .map((file) => ROLES.findIndex((role) => file.startsWith(`factories/${factory}/agents/${role}/`)));
+  return ROLES.slice(0, Math.max(0, Math.min(...changed)));
 }
 
 const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -246,6 +263,9 @@ export function formatComment(change: Extract<Change, { meta: true }>, reports: 
       lines.push("", ...lost.map((row) => `- ${row.scorer} scored these before but not after: ${row.lost.join(", ")}.`));
     }
     if (report.failed.length) lines.push("", `- **Failed after but not before:** ${report.failed.join(", ")}.`);
+    if (report.unreached.length) {
+      lines.push("", `The PR changes only later agents, so ${report.unreached.join(" and ")} ran once, before, and after starts from those results.`);
+    }
     lines.push(
       "",
       "<details><summary>Every run</summary>",
@@ -295,8 +315,9 @@ export async function gate(
   for (const factory of change.factories) {
     const scorers = readScorers(join(root, "factories", factory, "scorers"));
     const before = await run(root, factory, change.mergeBase, cases, maxUsd);
-    const after = await run(root, factory, change.head, cases, maxUsd);
-    reports.push({ factory, rows: compare(scorers, before, after), failed: newFailures(before, after), before, after });
+    const unreached = unreachedRoles(factory, change.files);
+    const after = await run(root, factory, change.head, cases, maxUsd, before.filter((r) => unreached.some((role) => role === r.role)));
+    reports.push({ factory, rows: compare(scorers, before, after), failed: newFailures(before, after), unreached, before, after });
   }
   const reasons = reports.flatMap((r) => [
     ...r.rows.filter((row) => row.regressed).map((row) => `factories/${r.factory} ${row.scorer} regressed`),
