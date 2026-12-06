@@ -55,4 +55,20 @@ The live run, with the App's token, can only happen once the workflow is on `mai
 
 **Before (the week to 2026-11-29).** 17 factory pull requests merged. Their issues carry 95 App comments, **5.6 per merged PR**. The same issues entered `needs-human` 20 times (1.2 per PR) and `in-review` 15 times (0.9 per PR): about 2.1 events per PR needed the owner, against 5.6 notifications.
 
-**After.** Due a week after this merges: digest comments on "Waiting on you" per merged factory PR over that week, by the same count. The App still comments on each issue, so the reduction is real only if the owner unsubscribes from per-issue notifications and relies on the digest; the note will say which they did.
+**After (the week from the merge of #151, 2026-11-29 22:23 UTC to 2026-12-06 22:23 UTC).** 1 factory pull request merged (#167, for #157). The digest posted **0 comments**, on any of its three tracking issues (#159, #174, #183): **0 per merged PR**. By the baseline's count, #157 carries 4 App comments (4.0 per merged PR), entered `needs-human` 0 times and `in-review` once.
+
+| | Before | After |
+| --- | --- | --- |
+| Factory PRs merged | 17 | 1 |
+| App comments on their issues | 95 (5.6 per PR) | 4 (4.0 per PR) |
+| `needs-human` + `in-review` entries | 35 (2.1 per PR) | 1 (1.0 per PR) |
+| Digest comments | none existed | 0 |
+
+**The zero is a miss, not a reduction.** Five things started waiting on the owner that week, all on 2026-11-30 between 19:44 and 23:13 UTC: #162, #160 and #157 entered `in-review`, and #161 entered `needs-human` and then `in-review`. The digest announced none of them, for two reasons:
+
+- **The schedule mostly did not run.** The cron asks for 112 runs in the week (16 a day); GitHub started 13, about two a day, some outside the scheduled hours. No run fell between 2026-11-30 04:20 and 2026-12-01 02:42 UTC, so all five events happened in one gap. By the next run, four had already been answered: the owner had found them without the digest.
+- **A new tracking issue never comments.** The owner closed #159 at 23:04 that day and #174 the next. The following run opened a new issue each time, with #161 already in its first body, and a first body is by design not a comment. #161's pull request (#170) has been listed for six days and no notification about it was ever sent.
+
+The 13 runs that did happen wrote correctly with the App's token: 3 `created`, 5 `updated`, 5 `unchanged`, and no duplicate issue or hourly comment. The path that comments has still not run live.
+
+**What this says.** The expectation, one notification for each thing that needs the owner, was not met: the owner got none and kept checking by hand. One merged PR against 17 is also too few to compare rates. Whether the owner unsubscribed from per-issue notifications cannot be read from the repository, and with no digest comments there was nothing to rely on instead. Two changes would make the measure worth taking again, each its own ticket: post from the factory's report step on each transition, which the cadence decision above turned down in favour of a schedule that GitHub did not keep; and comment when a newly opened tracking issue already lists something.
