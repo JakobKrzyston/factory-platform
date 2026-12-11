@@ -52,12 +52,19 @@ What the pick would choose from the production run log on 2026-11-29, by the sam
 
 The docs factory has fewer than 5 outcomes on every metric. So the first brief targets the code factory's **review pass rate, 21% over 19 reviews**, direction up, with `factories/code/agents/review/` out of scope beside the routing and the scorers.
 
-## Not yet run
+## The first run
 
-No real meta agent has run: that needs this merged, the `factory:improve` label (`pnpm queue setup JakobKrzyston/factory-platform`) and either Monday's tick or a person adding the label. The first run, its PR and the benchmark gate's comparison on that PR are the evidence still owed. Record here:
+The schedule opened issue #161, `Weekly factory improvement (2026-11-30)`. It took two attempts:
 
-- Cost and wall time of the improve run:
-- The PR, its hypothesis, and whether a person reading the factory agrees with the cause it names:
-- The gate's comparison:
+| Attempt | Factory run | Status | Cost | Wall time |
+| --- | --- | --- | --- | --- |
+| 1 | 46498352991 | needs_human | $0.056359 | 22 s |
+| 2 | 46534353219 | done | $0.051233 | 32 s |
+
+- Cost and wall time of the improve run: as above, from `runlog.runs` in Neon.
+- The PR, its hypothesis, and whether a person reading the factory agrees with the cause it names: the second attempt opened draft PR #170, `Raise the code factory's review pass rate`, which the owner marked ready on 2026-12-01. It adds one paragraph to `factories/code/agents/implement/agent.md`, asking the implementer to check its own diff against what the review agent checks before it hands in. The footer has `Targets` (17% over 23 reviews), `Expected direction` (up) and `Scope`. Whether a person agrees with the cause:
+- The gate's comparison: the benchmark gate's comment on #170 says blocked. `cost`, `outcome`, `scope` and `tests` regressed, mostly because case `60-merge-gate-lint` was scored before the change but not after. `decision` is ok at 0.84 → 0.8.
+
+The cross-family review of #170 failed: its run log row has status `failed` after 1 s.
 
 Judge the first four proposals before trusting the loop: if fewer than half have a hypothesis a person agrees with, the prompt needs work.
