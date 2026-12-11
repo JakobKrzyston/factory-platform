@@ -49,5 +49,12 @@ To be filled in by the owner. The implementing agent had no `ANTHROPIC_API_KEY` 
 
 After merge, `pnpm queue setup JakobKrzyston/factory-platform` creates `factory:digest`. The next Monday's tick at 06:41 UTC opens `Weekly research digest (<date>)`, or run the `Factory schedule` workflow by hand on a Monday. Record:
 
-- The run log row: `factory = 'personal'`, `role = 'digest'`, outcome, cost, wall time.
+- The run log row: `factory = 'personal'`, `role = 'digest'`, outcome, cost, wall time. Two scheduled runs, from `runlog.runs` in Neon:
+
+  | Issue | Date | Status | Cost | Wall time | Factory run |
+  | --- | --- | --- | --- | --- | --- |
+  | #162 | 2026-11-30 | done | $0.230046 | 19 s | 46498357998 |
+  | #186 | 2026-12-07 | done | $0.284105 | 42 s | 47908584785 |
+
+  Both comments have the `## Papers` and `## Claude Code` sections. Every content link is an `arxiv.org/abs` page or a Claude Code release; the only other link is the footer's link to the run. The 06:41 UTC cron fires hours late: the runs started at 19:43 and 20:12 UTC.
 - Whether a person reading the five papers agrees each bears on this project.
